@@ -1,0 +1,882 @@
+import { env } from "cloudflare:workers";
+import { plans, permissions } from "../../plans";
+const reply = (data, status = 200) =>
+  Response.json(data, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+const fail = (error, status = 409) => reply({ error }, status);
+const day = 86400000;
+function next(t) {
+  const d = new Date(t),
+    date = d.getUTCDate();
+  d.setUTCMonth(d.getUTCMonth() + 1, 1);
+  d.setUTCDate(
+    Math.min(
+      date,
+      new Date(
+        Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
+      ).getUTCDate(),
+    ),
+  );
+  return d.getTime();
+}
+async function handle(req: Request) {
+  const uid = req.headers.get("oai-authenticated-user-id"),
+    email = req.headers
+      .get("oai-authenticated-user-email")
+      ?.trim()
+      .toLowerCase();
+  if (!uid || !email)
+    return fail("Sign in with your approved ChatGPT account.", 401);
+  const db = (env as any).DB,
+    s = (sql, ...args) =>
+      args.length ? db.prepare(sql).bind(...args) : db.prepare(sql);
+  const one = (sql, ...args) => s(sql, ...args).first(),
+    all = async (sql, ...args) => (await s(sql, ...args).all()).results;
+  const t = Date.now(),
+    write = req.method === "POST";
+  if (
+    write &&
+    (req.headers.get("content-type") !== "application/json" ||
+      req.headers.get("sec-fetch-site") === "cross-site")
+  )
+    return fail("Invalid request", 403);
+  const body = write ? await req.json() : {},
+    { action, id, customer, product, weight, spot, history, plan, role } = body;
+  const ok = () => reply({ ok: true }),
+    deny = () => fail("Your role does not allow this action.", 403);
+  const make = (id, name) =>
+    s(
+      "INSERT OR IGNORE INTO firms(id,name,owner,contact,created,plan,until_ms) VALUES(?,?,?,?,?,'Agent',?)",
+      id,
+      name,
+      uid,
+      email,
+      t,
+      next(t),
+    );
+  if (
+    email === (env as any).WAREHOUSE_OWNER &&
+    !(await one("SELECT id FROM firms WHERE id='main'"))
+  )
+    await make("main", "Swahivo").run();
+  const admin = !!(await one(
+    "SELECT id FROM firms WHERE id='main' AND owner=?",
+    uid,
+  ));
+  const firm = write ? body.firm : new URL(req.url).searchParams.get("firm");
+  if (action === "Create") {
+    const name = String(body.name || "").trim();
+    if (!name || name.length > 60) return fail("Enter a business name.");
+    const key = crypto.randomUUID();
+    await db.batch([
+      make(key, name),
+      s(
+        "UPDATE firms SET kind=? WHERE id=?",
+        body.kind === "Agent" ? "Agent" : "Company",
+        key,
+      ),
+    ]);
+    return reply({ firm: key });
+  }
+  if (action === "Join") {
+    const result = await s(
+      "UPDATE staff SET uid=? WHERE firm=? AND email=? AND uid IS NULL",
+      uid,
+      firm,
+      email,
+    ).run();
+    return result.meta.changes ? ok() : deny();
+  }
+  const clean = (v, n = 140) =>
+    typeof v === "string" ? v.trim().slice(0, n) : "";
+  const record = (kind, detail, status = "Open", key = crypto.randomUUID()) =>
+    s(
+      "INSERT INTO operations VALUES(?,?,?,?,?,?,?)",
+      key,
+      firm,
+      kind,
+      email,
+      t,
+      JSON.stringify(detail),
+      status,
+    );
+  if (
+    action === "State" &&
+    admin &&
+    id !== "main" &&
+    ["Active", "Suspended"].includes(body.state)
+  ) {
+    await db.batch([
+      s("UPDATE firms SET state=? WHERE id=?", body.state, id),
+      s("INSERT INTO audit VALUES(?,?,?,?)", id, email, body.state, t),
+    ]);
+    return ok();
+  }
+  if (admin && action === "Inspect") {
+    await s(
+      "INSERT INTO audit VALUES(?,?,?,?)",
+      id,
+      email,
+      "Platform support reviewed business",
+      t,
+    ).run();
+    const target = await one(
+      "SELECT id,name,contact,plan,state,kind,until_ms FROM firms WHERE id=?",
+      id,
+    );
+    if (!target) return deny();
+    const items = await all(
+      "SELECT id,status,customer,spot,created FROM " +
+        (id === "main" ? "parcels" : "stock WHERE firm=?") +
+        " ORDER BY created DESC",
+      ...(id === "main" ? [] : [id]),
+    );
+    return reply({
+      target,
+      items,
+      staff: await all("SELECT email,role FROM staff WHERE firm=?", id),
+      history: await all(
+        "SELECT * FROM audit WHERE firm=? ORDER BY stamp DESC LIMIT 25",
+        id,
+      ),
+      branches: await all(
+        "SELECT detail FROM operations WHERE kind='Branch' AND firm=?",
+        id,
+      ),
+    });
+  }
+  if (action === "Service") {
+    const company = await one(
+      "SELECT id FROM firms WHERE id=? AND state='Active'",
+      firm,
+    );
+    if (
+      !company ||
+      !["Pickup", "Delivery", "Storage", "Support"].includes(body.type) ||
+      !clean(body.notes)
+    )
+      return fail("Select a provider and describe the request.");
+    await record(body.type, {
+      notes: clean(body.notes, 600),
+      name: clean(body.name),
+    }).run();
+    return ok();
+  }
+  if (!firm && !write) {
+    const accounts = await all(
+      "SELECT f.id,f.name,f.kind,CASE WHEN f.owner=? THEN 'Owner' ELSE m.role END role FROM firms f LEFT JOIN staff m ON m.firm=f.id AND m.uid=? WHERE (f.owner=? OR m.uid=?) AND state='Active' ORDER BY created",
+      uid,
+      uid,
+      uid,
+      uid,
+    );
+    const invites = await all(
+      "SELECT f.id,f.name,m.role FROM staff m JOIN firms f ON f.id=m.firm WHERE m.email=? AND m.uid IS NULL",
+      email,
+    );
+    const providers = await all(
+      "SELECT id,name FROM firms WHERE state='Active' ORDER BY name",
+    );
+    const mine = await all(
+      "SELECT 'main' firm,id,status,created,history,detail,product,weight FROM parcels WHERE json_extract(detail,'$.client')=? UNION ALL SELECT firm,id,status,created,history,detail,product,weight FROM stock WHERE json_extract(detail,'$.client')=?",
+      email,
+      email,
+    );
+    const requests = await all(
+      "SELECT * FROM operations WHERE actor=? AND kind IN ('Support','Pickup','Delivery','Storage') ORDER BY created DESC",
+      email,
+    );
+    return reply({
+      mapToken: (env as any).MAPBOX_PUBLIC_TOKEN,
+      accounts,
+      invites,
+      email,
+      admin,
+      providers,
+      requests,
+      mine: mine.map((p) => {
+        let d = JSON.parse(p.detail);
+        return {
+          ...p,
+          history: JSON.parse(p.history).map((h) => ({
+            label: h.label,
+            t: h.t,
+          })),
+          detail: {
+            to: d.to,
+            from: d.from,
+            proof: d.proof,
+            charge: d.charge,
+            paid: d.paid,
+            gps: d.gps,
+          },
+        };
+      }),
+    });
+  }
+  if (admin && action === "Confirm") {
+    const bill = await one(
+      "SELECT * FROM bills WHERE id=? AND status='Open'",
+      id,
+    );
+    const ref = String(body.reference || "")
+      .trim()
+      .toUpperCase();
+    if (!bill || ref.length < 4 || ref.length > 80)
+      return fail("Check the invoice and payment reference.");
+    let res = await db.batch([
+      s(
+        "UPDATE bills SET status='Paid',reference=?,paid=? WHERE id=? AND status='Open'",
+        ref,
+        t,
+        id,
+      ),
+      s(
+        "INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1",
+        bill.firm,
+        email,
+        "Payment confirmed · " + id,
+        t,
+      ),
+    ]);
+    return res[0].meta.changes ? ok() : fail("Invoice changed. Refresh.");
+  }
+  if (admin && action === "Quote") {
+    const { seats, cap, price } = body;
+    if (![seats, cap, price].every((x) => Number.isSafeInteger(x) && x > 0))
+      return fail("Use positive whole numbers.");
+    const r = await s(
+      "UPDATE quotes SET seats=?,cap=?,price=? WHERE firm=? AND price IS NULL",
+      seats,
+      cap,
+      price,
+      id,
+    ).run();
+    return r.meta.changes ? ok() : fail("Quote no longer pending.");
+  }
+  const f = await one("SELECT * FROM firms WHERE id=?", firm || "");
+  if (!f || f.state === "Suspended") return deny();
+  const owner = f.owner === uid,
+    me = owner
+      ? "Owner"
+      : (await one("SELECT role FROM staff WHERE firm=? AND uid=?", firm, uid))
+          ?.role;
+  if (!me) return deny();
+  const quote = await one("SELECT * FROM quotes WHERE firm=?", firm);
+  const terms = (name) => (name === "Enterprise" ? quote : plans[name]);
+  const effective = f.plan,
+    limit = terms(f.plan).seats;
+  const startMonth = new Date(t + 3 * 3600000);
+  const month =
+    Date.UTC(startMonth.getUTCFullYear(), startMonth.getUTCMonth(), 1) -
+    3 * 3600000;
+  const members = await all(
+    "SELECT email,role,uid FROM staff WHERE firm=? ORDER BY rowid",
+    firm,
+  );
+  if (!owner && !members.slice(0, limit - 1).some((a) => a.uid === uid))
+    return fail(
+      "Staff access is paused. Ask your business owner to renew.",
+      403,
+    );
+  const can = (a) => permissions[me].includes(a);
+  const invoice = (name, start, finish, rev) =>
+    s(
+      "INSERT OR IGNORE INTO bills(id,firm,name,contact,plan,amount,created,status,start,finish) SELECT ?,?,?,?,?,?,?,'Open',?,? WHERE EXISTS (SELECT 1 FROM firms WHERE id=? AND revision=? AND renew=1)",
+      "INV-" + crypto.randomUUID().slice(0, 13).toUpperCase(),
+      firm,
+      f.name,
+      f.contact,
+      name,
+      terms(name).price,
+      t,
+      start,
+      finish,
+      firm,
+      rev,
+    );
+  const log = (detail) =>
+    s("INSERT INTO audit VALUES(?,?,?,?)", firm, email, detail, t);
+  const main = firm === "main",
+    table = main ? "parcels" : "stock",
+    where = main ? "1=1" : "firm=?",
+    args = main ? [] : [firm];
+  const used = (
+    await one(
+      "SELECT count(*) n FROM " + table + " WHERE " + where + " AND created>=?",
+      ...args,
+      month,
+    )
+  ).n;
+  if (!f.revision && f.renew)
+    await db.batch([
+      invoice(f.plan, f.created, f.until_ms, 0),
+      s("UPDATE firms SET revision=1 WHERE id=? AND revision=0", firm),
+    ]);
+  if (!f.revision) f.revision = 1;
+  const open = await one(
+    "SELECT * FROM bills WHERE firm=? AND status='Open'",
+    firm,
+  );
+  if (f.renew && t >= f.until_ms && !open) {
+    const end = next(t);
+    await db.batch([
+      s(
+        "UPDATE firms SET until_ms=?,revision=revision+1 WHERE id=? AND revision=? AND renew=1",
+        end,
+        firm,
+        f.revision,
+      ),
+      invoice(f.plan, t, end, f.revision + 1),
+    ]);
+    f.until_ms = end;
+    f.revision++;
+  }
+  const locked = t >= f.until_ms;
+  const tier = admin ? 5 : Object.keys(plans).indexOf(effective) + 1;
+  const required =
+    { Vehicle: 2, Route: 2, Branch: 3, Rate: 3, Maintenance: 4 }[body.kind] ||
+    { GPS: 4, Charge: 3, Settle: 3, Allocate: 2 }[action] ||
+    1;
+  if (write && tier < required)
+    return fail(
+      "Requires " +
+        Object.keys(plans)[required - 1] +
+        " or higher. Ask your owner to upgrade.",
+    );
+  const lead =
+    can("Team") || me === "Branch Manager" || me === "Warehouse Manager";
+  const finance = can("Finance") || can("Team");
+  const ops = await all(
+    "SELECT * FROM operations WHERE firm=? ORDER BY created DESC",
+    firm,
+  );
+  const allowed = (kind) =>
+    kind === "Rate"
+      ? finance
+      : kind === "Count"
+        ? can("Store")
+        : kind === "Support" ||
+            kind === "Pickup" ||
+            kind === "Delivery" ||
+            kind === "Storage"
+          ? lead || can("Dispatch") || me === "Customer Service"
+          : lead;
+  const opts = ops.map((o) => ({ ...o, detail: JSON.parse(o.detail) }));
+  if (action === "Record" && !locked) {
+    const k = body.kind;
+    if (
+      ![
+        "Branch",
+        "Vehicle",
+        "Maintenance",
+        "Rate",
+        "Count",
+        "Route",
+        "Layout",
+        "Notice",
+      ].includes(k) ||
+      !allowed(k)
+    )
+      return deny();
+    const d = {
+      name: clean(body.name),
+      info: clean(body.info, 500),
+      code: clean(body.code, 30),
+      driver: clean(body.driver).toLowerCase(),
+    };
+    if (!d.name) return fail("Name required.");
+    if (
+      k === "Branch" &&
+      (!/^WH[0-9]{3}-F[0-9]{2}$/.test(d.code) ||
+        d.code === "WH001-F01" ||
+        opts.some((o) => o.kind === "Branch" && o.detail.code === d.code))
+    )
+      return fail("Enter a new location code like WH002-F01.");
+    if (
+      k === "Layout" &&
+      (!/^R0[1-8]-B(0[1-9]|1[012])$/.test(d.name) ||
+        !["Blocked", "Disabled", "Available"].includes(d.info))
+    )
+      return fail("Invalid location.");
+    if (
+      k === "Layout" &&
+      d.info !== "Available" &&
+      (await one(
+        "SELECT id FROM " + table + " WHERE " + where + " AND spot=?",
+        ...args,
+        (d.code === "WH001-F01" ? "" : d.code + "/") + d.name,
+      ))
+    )
+      return fail("Move the stored package first.");
+    await db.batch([record(k, d, "Active"), log(k + " · " + d.name)]);
+    return ok();
+  }
+  if (action === "Resolve" && !locked) {
+    let o = opts.find((x) => x.id === id);
+    if (
+      !o ||
+      !allowed(o.kind) ||
+      !["Approved", "Rejected", "Completed", "Closed"].includes(body.status) ||
+      ["Layout", "Branch"].includes(o.kind)
+    )
+      return deny();
+    await db.batch([
+      s(
+        "UPDATE operations SET status=? WHERE id=? AND firm=?",
+        body.status,
+        id,
+        firm,
+      ),
+      log(o.kind + " · " + body.status),
+    ]);
+    return ok();
+  }
+  if (spot != null && typeof spot !== "string") return deny();
+  const splitSpot = spot?.includes("/") ? spot.split("/") : ["WH001-F01", spot];
+  if (
+    spot &&
+    (spot.startsWith("WH001-F01/") ||
+      splitSpot.length !== 2 ||
+      (splitSpot[0] !== "WH001-F01" &&
+        !opts.some(
+          (o) => o.kind === "Branch" && o.detail.code === splitSpot[0],
+        )) ||
+      ["Blocked", "Disabled"].includes(
+        opts.find(
+          (o) =>
+            o.kind === "Layout" &&
+            o.detail.code === splitSpot[0] &&
+            o.detail.name === splitSpot[1],
+        )?.detail.info,
+      ))
+  )
+    return fail("Location unavailable.");
+  const dispatch = can("Dispatch");
+  if (
+    [
+      "Allocate",
+      "Deliver",
+      "GPS",
+      "Charge",
+      "Settle",
+      "Stage",
+      "Link",
+    ].includes(action) &&
+    !locked
+  ) {
+    const item = await one(
+      "SELECT * FROM " + table + " WHERE " + where + " AND id=?",
+      ...args,
+      id,
+    );
+    if (!item) return deny();
+    const d = JSON.parse(item.detail),
+      events = JSON.parse(item.history),
+      driver = me === "Driver" && d.driver === email;
+    let status = item.status,
+      label = "";
+    if (action === "GPS" || action === "Deliver") {
+      if (!(driver || dispatch) || status !== "Dispatched") return deny();
+      if (action === "GPS") {
+        if (
+          !Number.isFinite(body.lat) ||
+          !Number.isFinite(body.lng) ||
+          Math.abs(body.lat) > 90 ||
+          Math.abs(body.lng) > 180
+        )
+          return fail("Invalid coordinates.");
+        d.gps = { lat: body.lat, lng: body.lng, t };
+      } else {
+        if (!clean(body.proof))
+          return fail("Enter recipient and proof reference.");
+        d.proof = clean(body.proof, 300);
+        delete d.gps;
+        status = label = "Delivered";
+      }
+    }
+    if (action === "Allocate") {
+      const v = opts.find(
+        (o) =>
+          o.kind === "Vehicle" &&
+          o.id === body.vehicle &&
+          o.status === "Active",
+      );
+      if (!dispatch || !v || status === "Delivered") return deny();
+      delete d.gps;
+      d.vehicle = v.detail.name;
+      d.driver = v.detail.driver;
+      d.to = clean(body.to) || d.to;
+      d.from = clean(body.from) || d.from;
+      d.eta = clean(body.eta);
+      label = "Assigned to " + d.vehicle;
+    }
+    if (action === "Link") {
+      if (!lead || !/^\S+@\S+\.\S+$/.test(body.client)) return deny();
+      d.client = clean(body.client).toLowerCase();
+      label = "Customer access updated";
+    }
+    if (action === "Stage") {
+      if (
+        !can("Store") ||
+        !["Registered", "Picked up", "Ready for dispatch"].includes(status)
+      )
+        return deny();
+      status = label = {
+        Registered: "Picked up",
+        "Picked up": "Awaiting putaway",
+        "Ready for dispatch": "Packed",
+      }[status];
+    }
+    if (action === "Charge" || action === "Settle") {
+      if (!finance || d.paid) return deny();
+      if (action === "Charge") {
+        if (!(Number.isSafeInteger(+body.amount) && +body.amount > 0))
+          return fail("Enter a positive TZS amount.");
+        d.charge = +body.amount;
+        label = "Invoice issued";
+      } else {
+        if (!d.charge || !clean(body.reference))
+          return fail("Payment reference required.");
+        d.paid = clean(body.reference);
+        label = "Payment recorded";
+      }
+    }
+    if (label) events.push({ label, actor: email, t });
+    let r = await s(
+      "UPDATE " +
+        table +
+        " SET status=?,detail=?,history=? WHERE " +
+        where +
+        " AND id=? AND detail=? AND history=?",
+      status,
+      JSON.stringify(d),
+      JSON.stringify(events),
+      ...args,
+      id,
+      item.detail,
+      item.history,
+    ).run();
+    return r.meta.changes ? ok() : fail("Shipment changed. Refresh and retry.");
+  }
+
+  if (!write) {
+    let parcels = await all(
+      "SELECT * FROM " + table + " WHERE " + where + " ORDER BY created DESC",
+      ...args,
+    );
+    parcels = parcels
+      .map((p) => ({ ...p, d: JSON.parse(p.detail) }))
+      .filter((p) => me !== "Driver" || p.d.driver === email);
+    const directory = admin
+      ? await all(
+          "SELECT f.id,f.name,f.contact,f.kind,f.state,f.plan,f.until_ms,1+(SELECT count(*) FROM staff WHERE firm=f.id) seats,CASE WHEN f.id='main' THEN (SELECT count(*) FROM parcels) ELSE (SELECT count(*) FROM stock WHERE firm=f.id) END volume FROM firms f ORDER BY f.created DESC",
+        )
+      : [];
+    return reply({
+      tier,
+      mapToken: (env as any).MAPBOX_PUBLIC_TOKEN,
+      directory,
+      kind: f.kind,
+      ops: opts.filter((o) =>
+        me !== "Driver"
+          ? allowed(o.kind) ||
+            ["Branch", "Layout", "Notice", "Vehicle", "Route"].includes(o.kind)
+          : o.kind === "Notice",
+      ),
+      used,
+      locked,
+      quote: owner ? quote : null,
+      quotes: admin
+        ? await all("SELECT * FROM quotes WHERE price IS NULL")
+        : [],
+      cap: terms(f.plan).cap,
+      parcels,
+      me,
+      effective,
+      limit,
+      name: f.name,
+      email,
+      admin,
+      contact: f.contact,
+      until: f.until_ms,
+      renew: f.renew,
+      members: can("Team")
+        ? members.map(({ email, role, uid }, i) => ({
+            email,
+            role,
+            status: i >= limit - 1 ? "Paused" : uid ? "Active" : "Invited",
+          }))
+        : [],
+      bills: owner
+        ? await all(
+            "SELECT * FROM bills WHERE firm=? ORDER BY created DESC",
+            firm,
+          )
+        : [],
+      queue: admin
+        ? await all("SELECT * FROM bills ORDER BY status,created DESC")
+        : [],
+      audit: owner
+        ? await all(
+            "SELECT * FROM audit WHERE firm=? ORDER BY stamp DESC LIMIT 50",
+            firm,
+          )
+        : [],
+    });
+  }
+  if (["Invite", "Role", "Remove"].includes(action)) {
+    if (locked && action !== "Remove") return fail("Renew your plan first.");
+    if (!can("Team")) return deny();
+    const target = String(body.email || "")
+        .trim()
+        .toLowerCase(),
+      old = members.find((a) => a.email === target);
+    if (
+      !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(target) ||
+      target.length > 200 ||
+      [email, f.contact].includes(target)
+    )
+      return fail("Enter a different valid staff email.");
+    if (
+      !owner &&
+      (["Manager", "Company Admin"].includes(old?.role) ||
+        ["Manager", "Company Admin"].includes(role))
+    )
+      return deny();
+    if (
+      action !== "Remove" &&
+      (role === "Owner" || !Object.hasOwn(permissions, role))
+    )
+      return deny();
+    if (action === "Invite" && old)
+      return fail("This email already has a seat.");
+    if (action !== "Invite" && !old) return fail("Refresh the team list.");
+    let cmd =
+      action === "Invite"
+        ? s(
+            "INSERT INTO staff(firm,email,role) SELECT ?,?,? WHERE (SELECT count(*) FROM staff WHERE firm=?)<?",
+            firm,
+            target,
+            role,
+            firm,
+            limit - 1,
+          )
+        : action === "Role"
+          ? s(
+              "UPDATE staff SET role=? WHERE firm=? AND email=? AND role=?",
+              role,
+              firm,
+              target,
+              old.role,
+            )
+          : s(
+              "DELETE FROM staff WHERE firm=? AND email=? AND role=?",
+              firm,
+              target,
+              old.role,
+            );
+    const result = await db.batch([
+      cmd,
+      s(
+        "INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1",
+        firm,
+        email,
+        action + " · " + target + " " + (role || ""),
+        t,
+      ),
+    ]);
+    return result[0].meta.changes
+      ? ok()
+      : fail("Seat limit reached or staff changed.");
+  }
+  if (action === "Request" && owner) {
+    await s(
+      "INSERT OR IGNORE INTO quotes(firm,name,contact) VALUES(?,?,?)",
+      firm,
+      f.name,
+      f.contact,
+    ).run();
+    return ok();
+  }
+  if (action === "Subscribe" && owner) {
+    if (
+      !Object.hasOwn(plans, plan) ||
+      !terms(plan)?.price ||
+      members.length >= terms(plan).seats ||
+      used > terms(plan).cap
+    )
+      return fail("Check plan capacity or quote.");
+    if (plan === f.plan && f.renew) return fail("This plan is already active.");
+    if (locked && open) return fail("Settle the overdue invoice first.");
+    if (plan === f.plan && !locked && !open) {
+      await s(
+        "UPDATE firms SET renew=1,revision=revision+1 WHERE id=?",
+        firm,
+      ).run();
+      return ok();
+    }
+    const end = next(t);
+    let r = await db.batch([
+      s(
+        "UPDATE firms SET plan=?,until_ms=?,renew=1,revision=revision+1 WHERE id=? AND revision=?",
+        plan,
+        end,
+        firm,
+        f.revision,
+      ),
+      s(
+        "UPDATE bills SET status='Void' WHERE firm=? AND status='Open' AND changes()=1",
+        firm,
+      ),
+      invoice(plan, t, end, f.revision + 1),
+      log("Plan changed · " + plan),
+    ]);
+    return r[0].meta.changes ? ok() : fail("Please refresh.");
+  }
+  if (action === "Cancel" && owner) {
+    await db.batch([
+      s("UPDATE firms SET renew=0,revision=revision+1 WHERE id=?", firm),
+      log("Renewal stopped"),
+    ]);
+    return ok();
+  }
+  if (
+    action === "Rename" &&
+    owner &&
+    body.name?.trim() &&
+    body.name.length <= 60
+  ) {
+    await db.batch([
+      s("UPDATE firms SET name=? WHERE id=?", body.name.trim(), firm),
+      log("Renamed to " + body.name),
+    ]);
+    return ok();
+  }
+  if (locked) return fail("Subscription inactive. Contact your owner.");
+  if (
+    !["Receive", "Store", "Pick", "Release", "Dispatch"].includes(action) ||
+    !can(action)
+  )
+    return deny();
+  if (
+    spot !== null &&
+    (typeof spot !== "string" ||
+      !/^R0[1-8]-B(0[1-9]|1[012])$/.test(splitSpot[1]))
+  )
+    return fail("Invalid location");
+  if (typeof id !== "string" || !/^[A-Z0-9_-]{1,40}$/.test(id))
+    return fail("Enter a valid package ID");
+  if (action === "Receive") {
+    if (body.client && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.client))
+      return fail("Check customer email.");
+    if (
+      ![product, customer].every(
+        (x) => typeof x === "string" && x.trim() && x.length <= 90,
+      ) ||
+      !(+weight > 0 && +weight <= 100000)
+    )
+      return fail("Check package details");
+    const saved = await s(
+      "INSERT INTO " +
+        table +
+        " SELECT " +
+        (main ? "" : "?,") +
+        "?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM " +
+        table +
+        " WHERE " +
+        where +
+        " AND created>=?)<?",
+      ...args,
+      id,
+      customer.trim(),
+      product.trim(),
+      +weight,
+      spot,
+      spot ? "In storage" : body.register ? "Registered" : "Awaiting putaway",
+      t,
+      JSON.stringify([
+        {
+          t,
+          actor: email,
+          label: spot
+            ? "Assigned to " + spot
+            : body.register
+              ? "Registered"
+              : "Received",
+        },
+      ]),
+      JSON.stringify({
+        client: clean(body.client).toLowerCase(),
+        from: clean(body.from),
+        to: clean(body.to),
+        qty: Math.max(1, Math.floor(+body.qty || 1)),
+      }),
+      ...args,
+      month,
+      terms(f.plan).cap,
+    ).run();
+    if (!saved.meta.changes) return fail("Monthly shipment limit reached.");
+  } else {
+    const p = await one(
+      "SELECT * FROM " + table + " WHERE " + where + " AND id=?",
+      ...args,
+      id,
+    );
+    if (
+      !p ||
+      p.history !== history ||
+      ["Delivered", "Dispatched", "Registered", "Picked up"].includes(p.status)
+    )
+      return fail("Package changed. Reopen it.");
+    if (
+      (action === "Store") !== !!spot ||
+      (!p.spot && ["Pick", "Release"].includes(action))
+    )
+      return fail("Invalid movement");
+    const status =
+      action === "Dispatch"
+        ? "Dispatched"
+        : action === "Pick"
+          ? "Ready for dispatch"
+          : action === "Release"
+            ? "Awaiting putaway"
+            : "In storage";
+    let label = spot
+      ? (p.spot ? "Moved from " + p.spot + " to " : "Assigned to ") + spot
+      : { Pick: "Picked", Release: "Released", Dispatch: "Dispatched" }[
+          action
+        ] + (p.spot ? " from " + p.spot : "");
+    let result = await s(
+      "UPDATE " +
+        table +
+        " SET status=?,spot=?,history=? WHERE " +
+        where +
+        " AND id=? AND history=?",
+      status,
+      spot,
+      JSON.stringify([...JSON.parse(history), { t, actor: email, label }]),
+      ...args,
+      id,
+      history,
+    ).run();
+    if (!result.meta.changes)
+      return fail("Record changed. Refresh and try again.");
+  }
+  return ok();
+}
+async function run(req: Request) {
+  try {
+    return await handle(req);
+  } catch (e) {
+    if (String(e).includes("UNIQUE"))
+      return fail(
+        "Package ID, storage box or payment reference already in use.",
+      );
+    throw e;
+  }
+}
+export const GET = run;
+export const POST = run;

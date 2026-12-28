@@ -1,0 +1,19 @@
+# Swahivo Warehouse
+
+Download and extract Swahivo-Warehouse-v3.zip for the complete project tree. The readable source files here also use double underscores as directory separators. Run node setup.mjs once to restore the runtime source tree from those files. Use the archive for the full optional UI component library.
+
+# Swahivo Warehouse
+
+The warehouse opens with 96 interactive locations per floor. Use Assign package to store an item immediately. Create Shipment starts the pickup flow. Open a shipment row for its next action, label, driver allocation, invoice and delivery proof. A device sharing GPS must keep the app open. This is a foreground browser tracker. Delivery proof records recipient text and a reference.
+
+## Configuration
+
+Use a trusted authenticated Sites gateway with a Cloudflare D1 binding named DB. Apply the ordered SQL migrations under drizzle once. Set WAREHOUSE_OWNER to the lowercase bootstrap account email and MAPBOX_PUBLIC_TOKEN to a domain-restricted public Mapbox token. No credentials or production database are included. Identity comes from trusted oai-authenticated-user-id and oai-authenticated-user-email headers. Never expose this server directly with client-controlled identity headers. Hosting manifest identity must match your own deployment.
+
+The site access list is independent of business membership. Invite staff to the site and add their email under Users & Permissions. They accept through Businesses. Customers sign in with their authorized package email. Customer access is free. Owner and manager permissions cover the business. Branch Manager is an operational role with visibility across the business. Drivers see assigned shipments only. Platform support inspections are logged.
+
+Billing is manual in TZS. Confirm only independently verified funds in Billing Admin. Renewal is evaluated when a workspace is accessed. Changing plans starts a new term and replaces the previous open bill. Shipment limits reset monthly in East Africa time. Platform administrators have all modules for testing.
+
+## Checks
+
+Use Node 24 and npm ci, then run node tests/warehouse.mjs and node tests/render.cjs. The first uses an isolated in-memory SQLite database and simulated identities. The second renders the workspace views. Build with npm run build. A standalone local server has no signed-in identity by default.

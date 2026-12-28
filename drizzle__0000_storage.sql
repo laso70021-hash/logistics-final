@@ -1,0 +1,1 @@
+CREATE TABLE parcels(id TEXT PRIMARY KEY, customer TEXT NOT NULL, product TEXT NOT NULL, weight REAL NOT NULL, spot TEXT UNIQUE, status TEXT NOT NULL, created INTEGER NOT NULL, history TEXT NOT NULL);
