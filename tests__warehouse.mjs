@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import {stripTypeScriptTypes} from 'node:module'
 import assert from 'node:assert/strict'
 const sql=new DatabaseSync(':memory:')
-for(let f of ['0000_storage','0001_business','0002_operations'])sql.exec(readFileSync('drizzle/'+f+'.sql','utf8'))
+for(let f of ['0000_storage','0001_business','0002_operations','0003_rack_positions'])sql.exec(readFileSync('drizzle/'+f+'.sql','utf8'))
 function stmt(s,v=[]){return {bind:(...args)=>stmt(s,args),run:()=>({meta:sql.prepare(s).run(...v)}),first:()=>sql.prepare(s).get(...v),all:()=>({results:sql.prepare(s).all(...v)})}}
 globalThis.env={WAREHOUSE_OWNER:'admin@test.example',DB:{prepare:stmt,batch:x=>x.map(i=>i.run())}}
 const code=readFileSync('app/plans.ts','utf8')+'\n'+readFileSync('app/api/store/route.ts','utf8').split('\n').slice(2).join('\n')
@@ -108,3 +108,21 @@ await call('a','main',{action:'State',id:opsFirm,state:'Suspended'})
 await call('log',opsFirm,null,403)
 await call('a','main',{action:'State',id:opsFirm,state:'Active'})
 console.log(n,'requests passed including operations')
+const slots=Array.from({length:8},(_,i)=>[22+(i%4)*15.8,i<4?14:55])
+let params={floor:'WH001-F01',positions:slots,revision:0}
+await post('Position',params)
+await post('Position',params,409)
+await call('driver',opsFirm,{action:'Position',...params,revision:1},403)
+params.revision=1
+slots[0]=[22,16]
+await post('Position',params)
+assert.equal((await read()).layouts[0].positions[0][1],16)
+await post('Position',{...params,floor:'WH002-F01',revision:0})
+assert.equal((await read()).layouts.length,2)
+assert.equal((await call('a','main')).layouts.length,0)
+slots[0]=slots[1]
+await post('Position',{...params,revision:2},409)
+slots[0]=[1,65]
+await post('Position',{...params,revision:2},409)
+assert.equal((await read()).layouts[0].revision,2)
+console.log(n,'API requests verified')

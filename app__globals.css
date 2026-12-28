@@ -1580,3 +1580,341 @@ aside button.sub {
 .map .tools button {
   color: #093467;
 }
+.routePanel {
+  position: relative;
+  isolation: isolate;
+  margin-top: 9px;
+}
+.roadmap {
+  height: 234px;
+  background: #e0e9ee;
+  border-radius: 6px;
+  z-index: 0;
+}
+.routePanel .leaflet-container svg {
+  width: revert;
+  height: revert;
+}
+.routePanel > button {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  z-index: 1;
+  padding: 6px;
+}
+.routePanel.fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  margin: 0;
+  padding: 14px;
+  background: white;
+}
+.routePanel.fullscreen .roadmap {
+  height: calc(100dvh - 60px);
+}
+.routePanel.fullscreen > button {
+  right: 25px;
+  top: 25px;
+}
+article > .pad > .routePanel .roadmap {
+  height: 50vh;
+}
+.editbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+  width: 100%;
+}
+.editbar b {
+  margin-right: auto;
+}
+.editbar small {
+  width: 100%;
+  color: #af3100;
+}
+.editing .rack {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  outline: 1px dashed white;
+  z-index: 1;
+}
+.editing .rack.dragging {
+  outline: 3px solid #00d9ff;
+  z-index: 2;
+}
+.editing .rack:active {
+  cursor: grabbing;
+}
+.editing .rack > * {
+  pointer-events: none;
+  opacity: 1;
+}
+.editing .rack .selected svg {
+  display: none;
+}
+.floor .rack {
+  width: 10.4%;
+  height: 29.5%;
+  padding: 0.78cqw 0.75cqw;
+  gap: 0.45cqw 0.23cqw;
+  border-radius: 0.55cqw;
+  border: none;
+  background: repeating-linear-gradient(
+    0deg,
+    #ffc31b 0 3%,
+    #122a47 3% 5%,
+    #0c5aaa 5% 23%,
+    #ffc31b 23% 25%
+  );
+  box-shadow:
+    inset 0 0 0 0.18cqw #303238,
+    inset 0.6cqw 0 0.22cqw #132b49aa,
+    inset -0.6cqw 0 0.22cqw #132b49aa,
+    0.5cqw 0.7cqw 0.9cqw #00173360;
+}
+.rack:before {
+  content: "";
+  position: absolute;
+  inset: 0.6cqw 0.67cqw;
+  background: repeating-linear-gradient(#374150 0 23%, #f7b616 23% 25%);
+  pointer-events: none;
+}
+.floor .rack button {
+  font-size: 1.05cqw;
+  border-radius: 0.15cqw;
+  background:
+    linear-gradient(
+      90deg,
+      #0001,
+      transparent 22%,
+      #fff5 23% 43%,
+      #0002 44% 48%,
+      #fff4 49% 70%,
+      transparent 71%
+    ),
+    linear-gradient(#8cdda2, #54bb7d);
+  box-shadow:
+    inset 0.1cqw 0.13cqw #fffa,
+    inset -0.18cqw -0.22cqw #11482859,
+    0.12cqw 0.12cqw 0.2cqw #0007;
+  color: #123c27;
+}
+.floor .rack .filled {
+  background:
+    linear-gradient(90deg, transparent 30%, #ffed99 30% 65%, transparent 66%),
+    #ffca24;
+}
+.floor .rack .Blocked {
+  background: #ff7979;
+}
+.floor .rack .Disabled {
+  background: #a4adb5;
+}
+.floor .rack .selected {
+  z-index: 2;
+  outline: 0.35cqw solid cyan;
+  box-shadow: 0 0 1.4cqw 0.6cqw #00e7ff;
+}
+.floor .rack button:hover {
+  z-index: 3;
+  transform: scale(1.17);
+}
+.floor .rack:nth-child(n + 5) b {
+  bottom: auto;
+  top: 105%;
+}
+.floor .rack b {
+  padding: 0.55cqw 1.2cqw;
+  border-radius: 0.58cqw;
+  font-size: 2cqw;
+}
+.floor span {
+  box-shadow: none;
+  font-size: 1.7cqw;
+  font-weight: bold;
+  background: #ffffffb8;
+  pointer-events: none;
+  white-space: normal;
+  max-width: 14%;
+  text-align: center;
+}
+.aisleMarks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+footer span:nth-child(4):before {
+  background: #ff635e;
+}
+footer span:nth-child(5):before {
+  background: #939aa3;
+}
+.map footer {
+  gap: 12px;
+  font-size: 11px;
+  flex-wrap: wrap;
+  padding: 14px;
+}
+.map footer button {
+  margin-left: auto;
+}
+.map .tools button[aria-pressed="false"] {
+  background: #edf0f4;
+  color: #7c899d;
+}
+.shelf {
+  grid-template-columns: 52% minmax(0, 1fr);
+  gap: 16px;
+}
+.level {
+  background: linear-gradient(90deg, #1b3354, #34443c, #152638);
+  border-left: 6px groove #1b5090;
+  border-right: 6px groove #1b5090;
+  border-bottom: 8px ridge #f5651a;
+  padding-bottom: 0;
+}
+.level b small {
+  font-size: 9px;
+  color: white;
+  margin: 3px 0;
+}
+.level button {
+  background: linear-gradient(
+    90deg,
+    #52af69,
+    #87db8b 40%,
+    #b4e999 40% 57%,
+    #76c478 57% 90%,
+    #51a962
+  );
+  box-shadow:
+    inset 0 3px 1px #fff5,
+    inset 0 -16px 1px #ffffffe8,
+    1px -4px 7px #0005;
+}
+.level .chosen {
+  box-shadow:
+    inset 0 -16px 1px #fff,
+    0 0 10px cyan;
+}
+.shelf button:not(.level button) {
+  white-space: normal;
+  color: var(--blue);
+}
+.stats:not(.compact) button {
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 8px;
+}
+.kline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  font-size: 11px;
+  color: #546174;
+}
+.kline svg {
+  width: 45%;
+  height: 29px;
+  color: var(--tone);
+}
+@media (min-width: 1251px) {
+  body {
+    --nav: clamp(214px, 14.55vw, 238px);
+  }
+  aside button.sub {
+    font-size: 13px;
+    padding-block: 9px;
+  }
+  article {
+    padding: 13px 1.3%;
+  }
+  .workspace {
+    grid-template-columns: minmax(0, 1.63fr) minmax(387px, 1fr);
+  }
+  .compact button {
+    min-height: 69px;
+    padding: 9px;
+  }
+  .stats:not(.compact) button {
+    min-height: 115px;
+  }
+  .compact button div {
+    font-size: 12px;
+  }
+  .compact button strong {
+    font-size: 23px;
+  }
+  .side section .bar {
+    padding: 14px;
+  }
+  .side .parcel dl div {
+    padding: 4px 0;
+  }
+  .map .bar {
+    padding: 14px 12px;
+  }
+  .map .bar select {
+    min-width: 28%;
+  }
+  .map .tools {
+    gap: 7px;
+  }
+  .map .tools button {
+    padding-inline: 8px;
+  }
+  .side .bar h3,
+  .overview h3 {
+    font-size: 17px;
+  }
+  .side .shelf {
+    padding-top: 6px;
+  }
+  .parcel {
+    min-height: 204px;
+  }
+  .map .floor {
+    min-height: 0;
+  }
+}
+@media (max-width: 960px) {
+  .map .tools {
+    flex-wrap: wrap;
+  }
+  .map .tools button {
+    padding: 5px;
+  }
+  .map footer {
+    gap: 9px;
+  }
+  .shelf {
+    grid-template-columns: 1fr 1fr;
+  }
+  .shelf .level {
+    min-height: 56px;
+  }
+  .shelf .level b small {
+    display: none;
+  }
+  .workspace .shelf {
+    display: grid;
+    grid-template-columns: minmax(163px, 1fr) minmax(0, 0.93fr);
+    gap: 9px;
+  }
+  .level button {
+    min-width: 0;
+    font-size: 9px;
+  }
+  .level {
+    gap: 2px;
+  }
+  .shelf small {
+    overflow-wrap: anywhere;
+  }
+}

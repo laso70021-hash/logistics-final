@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { plans, permissions } from "../../plans";
+import { validLayout, plans, permissions } from "../../plans";
 const reply = (data, status = 200) =>
   Response.json(data, {
     status,
@@ -365,6 +365,46 @@ async function handle(req: Request) {
           ? lead || can("Dispatch") || me === "Customer Service"
           : lead;
   const opts = ops.map((o) => ({ ...o, detail: JSON.parse(o.detail) }));
+  if (action === "Position") {
+    if (!lead || locked) return deny();
+    const { floor, positions, revision } = body;
+    if (
+      !validLayout(positions) ||
+      !Number.isSafeInteger(revision) ||
+      revision < 0 ||
+      (floor !== "WH001-F01" &&
+        !opts.some((o) => o.kind === "Branch" && o.detail.code === floor))
+    )
+      return fail("Invalid floor or rack positions.");
+    const q =
+      revision === 0
+        ? s(
+            "INSERT OR IGNORE INTO rack_positions VALUES(?,?,1,?)",
+            firm,
+            floor,
+            JSON.stringify(positions),
+          )
+        : s(
+            "UPDATE rack_positions SET positions=?,revision=revision+1 WHERE firm=? AND floor=? AND revision=?",
+            JSON.stringify(positions),
+            firm,
+            floor,
+            revision,
+          );
+    const saved = await db.batch([
+      q,
+      s(
+        "INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1",
+        firm,
+        email,
+        "Rack layout saved · " + floor,
+        t,
+      ),
+    ]);
+    return saved[0].meta.changes
+      ? ok()
+      : fail("Layout changed elsewhere. Cancel to load the newest version.");
+  }
   if (action === "Record" && !locked) {
     const k = body.kind;
     if (
@@ -576,6 +616,12 @@ async function handle(req: Request) {
         )
       : [];
     return reply({
+      layouts: (
+        await all(
+          "SELECT floor,revision,positions FROM rack_positions WHERE firm=?",
+          firm,
+        )
+      ).map((r) => ({ ...r, positions: JSON.parse(r.positions) })),
       tier,
       mapToken: (env as any).MAPBOX_PUBLIC_TOKEN,
       directory,

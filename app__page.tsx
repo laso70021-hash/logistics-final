@@ -1,5 +1,5 @@
 "use client";
-import { useState as state, useEffect } from "react";
+import { useState as state, useRef, useEffect } from "react";
 import {
   Bell,
   ShoppingCart,
@@ -90,7 +90,7 @@ function Carton({ full }) {
     </svg>
   );
 }
-import { plans, permissions } from "./plans";
+import { validLayout, defaultLayout, plans, permissions } from "./plans";
 const money = (n) => "TZS " + n.toLocaleString("en-US");
 const date = (n) =>
   new Date(n).toLocaleDateString("en-GB", {
@@ -328,6 +328,26 @@ function Workspace({ firm, session, load, portal }) {
     [picked, mark] = state<string[]>([]);
   useEffect(() => {
     if (!watch) return;
+    if (!navigator.geolocation) {
+      tell("Location is not supported on this device.");
+      track("");
+      return;
+    }
+    let awake,
+      closed = false;
+    async function hold() {
+      if (
+        !closed &&
+        document.visibilityState === "visible" &&
+        navigator.wakeLock
+      )
+        try {
+          awake = await navigator.wakeLock.request("screen");
+          if (closed) awake.release();
+        } catch {}
+    }
+    hold();
+    document.addEventListener("visibilitychange", hold);
     const id = navigator.geolocation.watchPosition(
       async (pos) => {
         try {
@@ -349,7 +369,12 @@ function Workspace({ firm, session, load, portal }) {
       },
       { enableHighAccuracy: true, maximumAge: 15000 },
     );
-    return () => navigator.geolocation.clearWatch(id);
+    return () => {
+      closed = true;
+      awake?.release();
+      document.removeEventListener("visibilitychange", hold);
+      navigator.geolocation.clearWatch(id);
+    };
   }, [watch]);
   const ops = account?.ops || [],
     records = (k) => ops.filter((x) => x.kind === k),
@@ -371,6 +396,94 @@ function Workspace({ firm, session, load, portal }) {
       ["Branch Manager", "Warehouse Manager"].includes(account?.me),
     finance = can("Team") || can("Finance"),
     vehicles = records("Vehicle").filter((o) => o.status === "Active");
+  const [draft, edit] = state<any>(null),
+    [trackId, selectTrack] = state(""),
+    [editError, warnRack] = state("");
+  const drag = useRef<any>(null);
+  const saved = account?.layouts?.find((o) => o.floor === area);
+  const editing = draft?.area === area && page === 1 && manager;
+  const layout = editing
+    ? draft.positions
+    : saved?.positions || defaultLayout();
+  function beginLayout() {
+    route(1);
+    rack(true);
+    paths(false);
+    warnRack("");
+    edit({
+      area,
+      revision: saved?.revision || 0,
+      positions: layout,
+      undo: [],
+      active: 0,
+    });
+  }
+  function moveRack(i, x, y, saveUndo = true) {
+    const positions = layout.map((pos, j) =>
+      j === i
+        ? [
+            Math.max(20, Math.min(70.5, Math.round(x * 10) / 10)),
+            Math.max(12, Math.min(65, Math.round(y * 10) / 10)),
+          ]
+        : pos,
+    );
+    if (!validLayout(positions)) {
+      warnRack("Leave a gap between racks.");
+      return;
+    }
+    warnRack("");
+    edit({
+      ...draft,
+      positions,
+      active: i,
+      undo: saveUndo ? [...draft.undo.slice(-29), layout] : draft.undo,
+    });
+  }
+  function pointerDown(e, i) {
+    if (!editing || busy || e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const floor = e.currentTarget.parentElement.getBoundingClientRect();
+    drag.current = {
+      i,
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      floor,
+      positions: layout,
+    };
+    edit({ ...draft, active: i, undo: [...draft.undo.slice(-29), layout] });
+  }
+  function pointerMove(e) {
+    const d = drag.current;
+    if (!editing || !d || d.id !== e.pointerId) return;
+    const [x, y] = d.positions[d.i];
+    moveRack(
+      d.i,
+      x + ((e.clientX - d.x) * 100) / d.floor.width,
+      y + ((e.clientY - d.y) * 100) / d.floor.height,
+      false,
+    );
+  }
+  async function saveLayout() {
+    wait(true);
+    try {
+      await request(firm, {
+        action: "Position",
+        floor: area,
+        revision: draft.revision,
+        positions: layout,
+      });
+      await refresh();
+      edit(null);
+      tell("Saved rack positions · " + area);
+      setTimeout(() => tell(""), 2500);
+    } catch (e) {
+      warnRack(e.message);
+    } finally {
+      wait(false);
+    }
+  }
   const location = (c) => {
     if (!c) return "—";
     let [r, b] = short(c).split("-"),
@@ -387,6 +500,7 @@ function Workspace({ firm, session, load, portal }) {
   };
   const idOnly = (c) => short(c) || "R01-B01";
   function areaChange(code) {
+    edit(null);
     chooseArea(code);
     select((code === "WH001-F01" ? "" : code + "/") + "R01-B01");
     change("");
@@ -410,6 +524,7 @@ function Workspace({ firm, session, load, portal }) {
       .sort((a, b) => b.t - a.t);
   function route(i, f = "") {
     error("");
+    edit(null);
     go(i);
     change(f);
     query("");
@@ -723,7 +838,13 @@ function Workspace({ firm, session, load, portal }) {
     selectedRack = idOnly(sel).slice(0, 3),
     rackIndex = +selectedRack.slice(1) - 1;
   const limited = { 16: 2, 17: 2, 19: 3, 25: 3, 26: 4 }[page] || 1;
-  const activeVehicle = moving.find((x) => x.d?.gps) || moving[0];
+  const activeVehicle =
+    moving.find((a) => a.id === trackId) ||
+    moving
+      .slice()
+      .sort((a, b) => (b.d?.gps?.t || 0) - (a.d?.gps?.t || 0))
+      .find((x) => x.d?.gps) ||
+    moving[0];
   const rev = data.reduce((n, a) => n + (a.d?.paid ? a.d.charge : 0), 0);
   const palette = [
     "#0674ed",
@@ -733,6 +854,38 @@ function Workspace({ firm, session, load, portal }) {
     "#fa3457",
     "#ffa900",
   ];
+  const kline = (k) => {
+    const bins = Array.from({ length: 14 }, () => 0);
+    const match = (a) =>
+      [
+        true,
+        !!a.spot,
+        a.status === "Dispatched",
+        a.status === "Delivered",
+        a.status === "Awaiting putaway",
+        !!a.d?.paid,
+      ][k];
+    data.filter(match).forEach((a) => {
+      const age = Math.floor((Date.now() - a.created) / 86400000);
+      if (age >= 0 && age < 14) bins[13 - age] += k === 5 ? a.d.charge : 1;
+    });
+    const max = Math.max(1, ...bins);
+    return (
+      <div className="kline">
+        <div>Last 14 days</div>
+        <svg viewBox="0 0 90 30">
+          <polyline
+            points={bins
+              .map((n, i) => i * 6.8 + "," + (27 - (n / max) * 24))
+              .join(" ")}
+            stroke="currentColor"
+            strokeWidth="1.8"
+            fill="none"
+          />
+        </svg>
+      </div>
+    );
+  };
   const metrics = isMap
     ? [
         ["Total Packages", data.length, Package, 2],
@@ -1028,7 +1181,7 @@ function Workspace({ firm, session, load, portal }) {
             SWAHIVO<small>Logistics OS</small>
           </span>
         </div>
-        {account.admin && line(12, LayoutDashboard, "Super Admin")}
+
         {line(0, LayoutDashboard, agent ? "Agent Dashboard" : "Dashboard")}
         {!isMap && <h6>Operations</h6>}
         {line(2, Package, "Shipments")}
@@ -1091,6 +1244,7 @@ function Workspace({ firm, session, load, portal }) {
         {line(18, CreditCard, "Invoices & Payments")}
         {line(7, ChartColumn, "Reports & Analytics")}
         <h6>System</h6>
+        {account.admin && line(12, LayoutDashboard, "Super Admin")}
         {line(19, Building2, "Branches")}
         {can("Team") && line(9, Users, "Users & Permissions")}
         {line(8, Building2, "Businesses")}
@@ -1228,9 +1382,14 @@ function Workspace({ firm, session, load, portal }) {
               )}
             </div>
           )}
+          {page === 20 && manager && (
+            <button className="primary" onClick={beginLayout}>
+              Position racks · {area}
+            </button>
+          )}
           {watch && (
             <button onClick={() => track("")}>
-              Sharing GPS for {watch} · Stop sharing
+              Sharing GPS for {watch} · Keep this page open · Stop sharing
             </button>
           )}
 
@@ -1545,6 +1704,7 @@ function Workspace({ firm, session, load, portal }) {
                     {name}
                     <strong>{n}</strong>
                   </div>
+                  {[0, 7].includes(page) && kline(k)}
                 </button>
               ))}
             </div>
@@ -1958,6 +2118,21 @@ function Workspace({ firm, session, load, portal }) {
           {[13, 14, 18, 27].includes(page) && (
             <section className="pad">
               <h3>{page === 18 ? "Customer invoices" : "Shipments"}</h3>
+              {page === 27 && moving.length > 0 && (
+                <label>
+                  Tracking shipment
+                  <select
+                    value={activeVehicle?.id}
+                    onChange={(e) => selectTrack(e.target.value)}
+                  >
+                    {moving.map((a) => (
+                      <option value={a.id} key={a.id}>
+                        {a.id} · {a.d?.vehicle || a.customer} · {a.d?.to}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {page === 27 && (
                 <Geo
                   gps={activeVehicle?.d?.gps}
@@ -1998,48 +2173,97 @@ function Workspace({ firm, session, load, portal }) {
             <div className="workspace">
               <section className={big ? "map big" : "map"}>
                 <div className="bar">
-                  <select
-                    value={path ? "Path" : "Map"}
-                    onChange={(e) => paths(e.target.value === "Path")}
-                  >
-                    <option value="Map">View: Operational Map</option>
-                    <option>Path</option>
-                  </select>
-                  <div className="tools">
-                    <button
-                      title="Zoom in"
-                      onClick={() => z(Math.min(3, zoom + 0.25))}
-                    >
-                      <Plus />
-                    </button>
-                    <button
-                      title="Zoom out"
-                      onClick={() => z(Math.max(1, zoom - 0.25))}
-                    >
-                      <Minus />
-                    </button>
-                    <button onClick={() => z(1)}>Fit</button>
-                    <button aria-pressed={zones} onClick={() => zone(!zones)}>
-                      <MapPin />
-                      Zones
-                    </button>
-                    <button aria-pressed={racks} onClick={() => rack(!racks)}>
-                      <Grid2X2 />
-                      Racks
-                    </button>
-                    <button onClick={() => paths(!path)}>↔ Path</button>
-                    <button onClick={() => label(!labels)}>
-                      <Layers />
-                      Labels
-                    </button>
-                    <button title="Expand map" onClick={() => expand(!big)}>
-                      {big ? <Minimize /> : <Maximize />}
-                    </button>
-                  </div>
+                  {editing ? (
+                    <div className="editbar">
+                      <b>Drag racks · {area}</b>
+                      <button
+                        disabled={!draft.undo.length || busy}
+                        onClick={() =>
+                          edit({
+                            ...draft,
+                            positions: draft.undo.at(-1),
+                            undo: draft.undo.slice(0, -1),
+                          })
+                        }
+                      >
+                        Undo
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          edit({
+                            ...draft,
+                            positions: defaultLayout(),
+                            undo: [...draft.undo, layout],
+                          })
+                        }
+                      >
+                        Reset
+                      </button>
+                      <button disabled={busy} onClick={() => edit(null)}>
+                        Cancel
+                      </button>
+                      <button
+                        className="primary"
+                        disabled={busy}
+                        onClick={saveLayout}
+                      >
+                        Save layout
+                      </button>
+                      {editError && <small role="alert">{editError}</small>}
+                    </div>
+                  ) : (
+                    <>
+                      <select
+                        value={path ? "Path" : "Map"}
+                        onChange={(e) => paths(e.target.value === "Path")}
+                      >
+                        <option value="Map">View: Operational Map</option>
+                        <option>Path</option>
+                      </select>
+                      <div className="tools">
+                        <button
+                          title="Zoom in"
+                          onClick={() => z(Math.min(3, zoom + 0.25))}
+                        >
+                          <Plus />
+                        </button>
+                        <button
+                          title="Zoom out"
+                          onClick={() => z(Math.max(1, zoom - 0.25))}
+                        >
+                          <Minus />
+                        </button>
+                        <button onClick={() => z(1)}>Fit</button>
+                        <button
+                          aria-pressed={zones}
+                          onClick={() => zone(!zones)}
+                        >
+                          <MapPin />
+                          Zones
+                        </button>
+                        <button
+                          aria-pressed={racks}
+                          onClick={() => rack(!racks)}
+                        >
+                          <Grid2X2 />
+                          Racks
+                        </button>
+                        <button onClick={() => paths(!path)}>↔ Path</button>
+                        <button onClick={() => label(!labels)}>
+                          <Layers />
+                          Labels
+                        </button>
+                        <button title="Expand map" onClick={() => expand(!big)}>
+                          {big ? <Minimize /> : <Maximize />}
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
                 <div className="scroll">
                   <div
-                    className="floor"
+                    className={editing ? "floor editing" : "floor"}
                     style={{
                       width: zoom * 100 + "%",
                       minWidth: "calc(var(--base,490px) * " + zoom + ")",
@@ -2048,11 +2272,43 @@ function Workspace({ firm, session, load, portal }) {
                     {racks &&
                       Array.from({ length: 8 }, (_, i) => (
                         <div
-                          className="rack"
+                          className={
+                            "rack" +
+                            (editing && draft.active === i ? " dragging" : "")
+                          }
+                          onPointerDown={(e) => pointerDown(e, i)}
+                          onPointerMove={pointerMove}
+                          onLostPointerCapture={() => {
+                            drag.current = null;
+                            warnRack("");
+                          }}
+                          onKeyDown={(e) => {
+                            if (!editing || !e.key.startsWith("Arrow")) return;
+                            e.preventDefault();
+                            moveRack(
+                              i,
+                              layout[i][0] +
+                                (e.key === "ArrowRight"
+                                  ? 1
+                                  : e.key === "ArrowLeft"
+                                    ? -1
+                                    : 0),
+                              layout[i][1] +
+                                (e.key === "ArrowDown"
+                                  ? 1
+                                  : e.key === "ArrowUp"
+                                    ? -1
+                                    : 0),
+                            );
+                          }}
+                          tabIndex={editing ? 0 : undefined}
+                          aria-label={
+                            editing ? "Move rack R0" + (i + 1) : undefined
+                          }
                           key={i}
                           style={{
-                            left: 23 + (i % 4) * 15 + "%",
-                            top: i < 4 ? "14%" : "56%",
+                            left: layout[i][0] + "%",
+                            top: layout[i][1] + "%",
                           }}
                         >
                           <b>R0{i + 1}</b>
@@ -2063,6 +2319,7 @@ function Workspace({ firm, session, load, portal }) {
                                 location(c) + " · " + (at(c)?.id || stateOf(c))
                               }
                               aria-label={c}
+                              disabled={editing}
                               className={
                                 (at(c) ? "filled " : "") +
                                 (sel === c ? "selected" : "") +
@@ -2097,14 +2354,33 @@ function Workspace({ firm, session, load, portal }) {
                           {v}
                         </span>
                       ))}
+                    {!editing && zones && (
+                      <svg className="aisleMarks" viewBox="0 0 150 100">
+                        {layout.map(([x, y], i) => (
+                          <path
+                            key={i}
+                            d={
+                              "M" +
+                              (x - 1.8) * 1.5 +
+                              " " +
+                              (y + 19) +
+                              "v-7m-0.7 1.5l.7-1.5.7 1.5"
+                            }
+                            stroke="#018743"
+                            strokeWidth=".54"
+                            fill="none"
+                          />
+                        ))}
+                      </svg>
+                    )}
                     {path && (
                       <svg className="path" viewBox="0 0 150 100">
                         <path
                           d={
                             "M18 50 H" +
-                            (32 + 22.5 * (rackIndex % 4)) +
+                            (layout[rackIndex][0] + 5) * 1.5 +
                             " V" +
-                            (rackIndex < 4 ? 27 : 70)
+                            (layout[rackIndex][1] + 15)
                           }
                           stroke="#0a9648"
                           strokeWidth="1"
@@ -2119,10 +2395,15 @@ function Workspace({ firm, session, load, portal }) {
                   <span>Available</span>
                   <span>Assigned</span>
                   <span>Selected</span>
-                  <small>8 racks · 96 boxes</small>
-                  {manager && (
-                    <button onClick={() => route(20)}>Edit Map</button>
-                  )}
+                  <span>Blocked</span>
+                  <span>Disabled</span>
+                  <small>96 boxes</small>
+                  {manager &&
+                    (editing ? (
+                      <button onClick={() => route(20)}>Bin settings</button>
+                    ) : (
+                      <button onClick={beginLayout}>Edit Map</button>
+                    ))}
                 </footer>
               </section>
               <div className="side">
@@ -2159,6 +2440,14 @@ function Workspace({ firm, session, load, portal }) {
                             <div>
                               <dt>Rack</dt>
                               <dd>{selectedRack}</dd>
+                            </div>
+                            <div>
+                              <dt>Location</dt>
+                              <dd>{location(sel)}</dd>
+                            </div>
+                            <div>
+                              <dt>Storage type</dt>
+                              <dd>Standard</dd>
                             </div>
                             <div>
                               <dt>Capacity</dt>
@@ -2209,7 +2498,10 @@ function Workspace({ firm, session, load, portal }) {
                     <div>
                       {[3, 2, 1].map((lvl, i) => (
                         <div key={lvl} className="level">
-                          <b>L0{lvl}</b>
+                          <b>
+                            L0{lvl}
+                            <small>{["Top", "Middle", "Bottom"][i]}</small>
+                          </b>
                           {codes
                             .slice(
                               rackIndex * 12 + 4 * i,
@@ -2233,7 +2525,8 @@ function Workspace({ firm, session, load, portal }) {
                     <div>
                       <h3>Bin Details</h3>
                       <small>{location(sel)}</small>
-                      <p>{at(sel) ? "Occupied" : stateOf(sel)}</p>
+                      <p>{at(sel) ? "Occupied" : stateOf(sel)} · Standard</p>
+                      <small>Current load</small>
                       <p>
                         {p?.weight || 0} kg · {p ? 1 : 0}/1 package
                       </p>
@@ -2264,7 +2557,7 @@ function Workspace({ firm, session, load, portal }) {
               <div className="charts">
                 {Array.from({ length: 8 }, (_, i) => {
                   let n = data.filter((a) =>
-                    a.spot?.startsWith("R0" + (i + 1)),
+                    a.spot?.startsWith(prefix + "R0" + (i + 1)),
                   ).length;
                   return (
                     <div key={i}>
@@ -2451,7 +2744,16 @@ function Workspace({ firm, session, load, portal }) {
                 <Scanner
                   found={(v) => {
                     let a = data.find((s) => s.id === v);
-                    let c = codes.find((c) => location(c) === v);
+                    v = String(v).trim().toUpperCase();
+                    a = data.find((s) => s.id === v);
+                    let c = floors
+                      .flatMap((f) =>
+                        base.map(
+                          (x) =>
+                            (f.code === "WH001-F01" ? "" : f.code + "/") + x,
+                        ),
+                      )
+                      .find((c) => location(c) === v);
                     show("");
                     if (a) result(a);
                     else if (c) locate(c);
@@ -2722,6 +3024,7 @@ function Scanner({ found }) {
         }
         video.srcObject = stream;
         await video.play();
+        if (off) return;
         const c = document.createElement("canvas"),
           ctx = c.getContext("2d", { willReadFrequently: true });
         task = setInterval(() => {
@@ -2740,7 +3043,7 @@ function Scanner({ found }) {
           }
         }, 350);
       } catch {
-        setErr("Camera unavailable. Enter the package ID below.");
+        setErr("Camera unavailable. Upload a label or enter its ID.");
       }
     }
     start();
@@ -2754,6 +3057,41 @@ function Scanner({ found }) {
     <>
       <video id="scanner" playsInline muted style={{ width: "100%" }} />
       <p>{err}</p>
+      <label>
+        Scan a label image
+        <input
+          type="file"
+          accept="image/*"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            try {
+              const bitmap = await createImageBitmap(file),
+                canvas = document.createElement("canvas"),
+                size = Math.min(
+                  1,
+                  1800 / Math.max(bitmap.width, bitmap.height),
+                );
+              canvas.width = bitmap.width * size;
+              canvas.height = bitmap.height * size;
+              const context = canvas.getContext("2d");
+              context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+              bitmap.close();
+              const code = jsQR(
+                context.getImageData(0, 0, canvas.width, canvas.height).data,
+                canvas.width,
+                canvas.height,
+              );
+              if (!code) throw Error();
+              found(code.data);
+            } catch {
+              setErr("No readable QR code. Try a clear photo or enter the ID.");
+            } finally {
+              e.target.value = "";
+            }
+          }}
+        />
+      </label>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -2769,115 +3107,161 @@ function Scanner({ found }) {
     </>
   );
 }
+const placeCache = new globalThis.Map();
+async function resolveTown(value, token) {
+  const v = value?.trim();
+  if (!v) return null;
+  if (/^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/.test(v)) {
+    const [lat, lng] = v.split(",").map(Number);
+    if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return [lng, lat];
+  }
+  if (placeCache.has(v)) return placeCache.get(v);
+  const res = await fetch(
+    "https://api.mapbox.com/geocoding/v5/mapbox.places/" +
+      encodeURIComponent(v) +
+      ".json?limit=1&access_token=" +
+      token,
+  );
+  if (!res.ok) throw Error("Mapbox geocoding " + res.status);
+  const p = (await res.json()).features[0]?.center;
+  if (!p) throw Error("Location not found");
+  placeCache.set(v, p);
+  return p;
+}
 function Geo({ gps, from, to }) {
-  const [path, draw] = state(null),
-    [note, report] = state("");
-  const x = gps?.lng ?? 37.2,
-    y = gps?.lat ?? -5.9,
-    token = publicMap;
+  const ref = useRef(null),
+    runtime = useRef<any>(null),
+    [ready, init] = state(false),
+    [label, setLabel] = state(""),
+    [full, resize] = state(false);
+  const token = publicMap;
   useEffect(() => {
-    let off = false;
-    draw(null);
-    report("");
-    if (!token || !to || (!from && !gps)) return;
-    async function run() {
-      const find = async (v) =>
-        (
-          await (
-            await fetch(
-              "https://api.mapbox.com/geocoding/v5/mapbox.places/" +
-                encodeURIComponent(v) +
-                ".json?limit=1&access_token=" +
-                token,
-            )
-          ).json()
-        ).features[0].center;
-      let a = gps ? [x, y] : await find(from),
-        b = await find(to);
-      const res = await (
-        await fetch(
-          "https://api.mapbox.com/directions/v5/mapbox/driving/" +
-            a.join(",") +
-            ";" +
-            b.join(",") +
-            "?overview=simplified&access_token=" +
-            token,
-        )
-      ).json();
-      const route = res.routes[0];
-      if (!off)
-        draw({
-          src:
-            "https://api.mapbox.com/styles/v1/mapbox/streets-v12/static/path-4+1564ee(" +
-            encodeURIComponent(route.geometry) +
-            "),pin-s-a+1465ee(" +
-            a.join(",") +
-            "),pin-s-b+ee3b4c(" +
-            b.join(",") +
-            ")/auto/600x400?access_token=" +
-            token,
-          km: (route.distance / 1000).toFixed(1),
-        });
+    let gone = false;
+    async function start() {
+      const leaflet = await import("leaflet"),
+        L = leaflet.default || leaflet;
+      if (gone || !ref.current) return;
+      const map = L.map(ref.current, {
+        attributionControl: true,
+        scrollWheelZoom: false,
+      }).setView([-5.95, 37.1], 5);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution:
+          '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      }).addTo(map);
+      const routes = L.layerGroup().addTo(map);
+      const observer = new ResizeObserver(() => map.invalidateSize());
+      observer.observe(ref.current);
+      runtime.current = { map, L, routes, observer };
+      init(true);
     }
-    run().catch(() => {
-      if (!off) report("Route unavailable");
+    start().catch(() => setLabel("Map could not load"));
+    return () => {
+      gone = true;
+      runtime.current?.observer.disconnect();
+      runtime.current?.map.remove();
+      runtime.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    if (!ready || !runtime.current) return;
+    const { L, map, routes } = runtime.current;
+    let off = false;
+    const controller = new AbortController();
+    const drawPoint = (p, color, description) => {
+      L.circleMarker([p[1], p[0]], {
+        radius: 8,
+        fillColor: color,
+        color: "white",
+        weight: 3,
+        fillOpacity: 1,
+      })
+        .bindTooltip(description)
+        .addTo(routes);
+    };
+    async function draw() {
+      routes.clearLayers();
+      const point = gps ? [gps.lng, gps.lat] : null;
+      if (point) {
+        drawPoint(point, "#0762eb", "Last reported position");
+        map.setView([gps.lat, gps.lng], 13, { animate: false });
+      } else map.setView([-5.95, 37.1], 5, { animate: false });
+      if (!token || !to || (!from && !point)) {
+        setLabel(!token && to ? "Mapbox unavailable" : "");
+        return;
+      }
+      setLabel("Finding road route…");
+      const [a, b] = await Promise.all([
+        point || resolveTown(from, token),
+        resolveTown(to, token),
+      ]);
+      if (off) return;
+      const res = await fetch(
+        "https://api.mapbox.com/directions/v5/mapbox/driving/" +
+          a.join(",") +
+          ";" +
+          b.join(",") +
+          "?overview=full&geometries=geojson&access_token=" +
+          token,
+        { signal: controller.signal },
+      );
+      if (!res.ok) throw Error("Mapbox Directions " + res.status);
+      const route = (await res.json()).routes?.[0];
+      if (off) return;
+      if (!route?.geometry?.coordinates?.length)
+        throw Error("No road route available");
+      routes.clearLayers();
+      const line = L.polyline(
+        route.geometry.coordinates.map(([lon, lat]) => [lat, lon]),
+        { weight: 4, color: "#0764ed" },
+      ).addTo(routes);
+      drawPoint(a, "#0764ed", gps ? "Last reported position" : "Origin");
+      drawPoint(b, "#ee334e", "Destination");
+      map.fitBounds(line.getBounds(), {
+        padding: [22, 22],
+        maxZoom: 16,
+        animate: false,
+      });
+      setLabel(
+        "Mapbox · " +
+          (route.distance / 1000).toFixed(1) +
+          " km · " +
+          Math.round(route.duration / 60) +
+          " min",
+      );
+    }
+    draw().catch((e) => {
+      if (!off)
+        setLabel(
+          e.message === "Failed to fetch"
+            ? "Mapbox connection unavailable"
+            : e.message,
+        );
     });
     return () => {
       off = true;
+      controller.abort();
     };
-  }, [x, y, from, to, token]);
-  const zoom = gps ? 13 : 5,
-    n = 2 ** zoom,
-    u = ((x + 180) / 360) * n,
-    v = ((1 - Math.asinh(Math.tan((y * Math.PI) / 180)) / Math.PI) / 2) * n;
+  }, [ready, from, to, token, gps?.lat, gps?.lng]);
   return (
-    <>
-      <div className="geo">
-        {path ? (
-          <img
-            className="roads"
-            src={path.src}
-            alt="Road route"
-            onError={() => draw(null)}
-          />
-        ) : (
-          <>
-            {Array.from({ length: 9 }, (_, i) => {
-              let a = Math.floor(u) + (i % 3) - 1,
-                b = Math.floor(v) + Math.floor(i / 3) - 1;
-              return (
-                <img
-                  alt=""
-                  key={i}
-                  loading="lazy"
-                  src={
-                    "https://tile.openstreetmap.org/" +
-                    zoom +
-                    "/" +
-                    a +
-                    "/" +
-                    b +
-                    ".png"
-                  }
-                  style={{
-                    left: "calc(50% + " + (a - u) * 256 + "px)",
-                    top: "calc(50% + " + (b - v) * 256 + "px)",
-                  }}
-                />
-              );
-            })}
-            {gps && <MapPin />}
-            <a href="https://www.openstreetmap.org/copyright" target="_blank">
-              © OpenStreetMap contributors
-            </a>
-          </>
-        )}
-      </div>
+    <div className={"routePanel" + (full ? " fullscreen" : "")}>
+      <div className="roadmap" ref={ref} />
+      <button
+        aria-label={full ? "Close enlarged map" : "Enlarge route"}
+        onClick={() => resize(!full)}
+      >
+        {full ? <Minimize /> : <Maximize />}
+      </button>
       <small>
-        {gps ? "Last GPS · " + fmt(gps.t) : "No GPS shared"}{" "}
-        {path ? path.km + " km" : note}
+        {gps
+          ? (Date.now() - gps.t < 90000 ? "Live GPS" : "Last GPS") +
+            " · " +
+            fmt(gps.t)
+          : "No GPS shared"}{" "}
+        {label}
       </small>
-    </>
+    </div>
   );
 }
 function Portal({ session, back, load }) {

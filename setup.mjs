@@ -9,6 +9,7 @@ const files={
   "drizzle__0000_storage.sql": "drizzle/0000_storage.sql",
   "drizzle__0001_business.sql": "drizzle/0001_business.sql",
   "drizzle__0002_operations.sql": "drizzle/0002_operations.sql",
+  "drizzle__0003_rack_positions.sql": "drizzle/0003_rack_positions.sql",
   "public__favicon.svg": "public/favicon.svg",
   "public__floor.webp": "public/floor.webp",
   "scripts__build-verified.sh": "scripts/build-verified.sh",
@@ -24,6 +25,7 @@ const files={
   "scripts__tool-environment.mjs": "scripts/tool-environment.mjs",
   "scripts__vite__sites-vite-plugin.LICENSE": "scripts/vite/sites-vite-plugin.LICENSE",
   "scripts__vite__sites-vite-plugin.ts": "scripts/vite/sites-vite-plugin.ts",
+  "tests__labels.cjs": "tests/labels.cjs",
   "tests__render.cjs": "tests/render.cjs",
   "tests__warehouse.mjs": "tests/warehouse.mjs",
   "worker__index.ts": "worker/index.ts"

@@ -13,3 +13,8 @@ Billing is manual in TZS. Confirm only independently verified funds in Billing A
 ## Checks
 
 Use Node 24 and npm ci, then run node tests/warehouse.mjs and node tests/render.cjs. The first uses an isolated in-memory SQLite database and simulated identities. The second renders the workspace views. Build with npm run build. A standalone local server has no signed-in identity by default.
+
+## Version 4
+Open Warehouse Map, choose the floor and press Edit Map. Drag a rack or focus it and use arrow keys. Save layout writes the positions for that floor and business. Undo and Reset affect the local draft. If a second editor saved changes, cancel and reopen to use the latest revision.
+
+Scan QR accepts camera frames, an uploaded QR image or a typed ID. Images are decoded on the device. Run node tests/labels.cjs to verify rotated labels. Live Tracking displays Mapbox driving paths on an OpenStreetMap basemap. Active device tracking requests a screen wake lock where supported and requires the tracking page to stay active.
