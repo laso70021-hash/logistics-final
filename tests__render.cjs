@@ -1,6 +1,6 @@
 const requireHere=require('module').createRequire(process.cwd()+'/package.json'),ts=requireHere('typescript'),react=requireHere('react'),render=requireHere('react-dom/server').renderToStaticMarkup,fs=require('fs'),assert=require('assert')
 function load(path){
-let source=fs.readFileSync(path,'utf8').replace('export default function App','export {Workspace,Paper,DocumentCenter,ScanLog,Portal,WebsiteEditor};function App')
+let source=fs.readFileSync(path,'utf8').replace('export default function App','export {Workspace,Paper,DocumentCenter,ScanLog,Portal,WebsiteEditor,websiteDraft};function App')
 let code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
 let out={};new Function('exports','require',code)(out,p=>p==='./plans'?load('app/plans.ts'):p==='react'?{...react,useState:v=>[idx in values?values[idx++]:more(v),()=>{}]}:requireHere(p));return out}
 let idx,values;function more(v){idx++;return v}
@@ -101,7 +101,7 @@ module.exports.assertLanding=function(session,account,expected){
 
 // Private v18 review. Check entry pages without submitting any live data.
 {
-  const {Website,SignPage,WebsiteEditor}=load('app/page.tsx')
+  const {Website,SignPage,WebsiteEditor,websiteDraft}=load('app/page.tsx')
   const check=(component,props,strings)=>{
     idx=0
     values=[]
@@ -115,6 +115,10 @@ module.exports.assertLanding=function(session,account,expected){
   check(SignPage,{initial:'register'},['Company','Agent','Staff','Customer','Request activation'])
   check(SignPage,{initial:'login'},['Forgot password?','Sign in','Create account'])
   check(SignPage,{initial:'forgot'},['Request recovery code'])
+  const reloaded=websiteDraft({heading:'Custom',intro:'',features:'',pricing:'',support:'',darkLogo:'retained'})
+  assert.equal(reloaded.heading,'Custom')
+  assert.equal(reloaded.darkLogo,'retained')
+  for(const key of ['intro','features','pricing','support'])assert(reloaded[key].trim().length)
   check(WebsiteEditor,{},['Edit website','View site'])
   console.log('Website, account pages and editor entry passed')
 }

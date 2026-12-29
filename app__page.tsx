@@ -153,11 +153,16 @@ function Brand({light=false}){
   const site=useWebsite();
   return <img className="siteMark" src={mark(site,light?"lightLogo":"darkLogo")} alt="Swahivo"/>;
 }
+function websiteDraft(saved){
+  const draft={...saved};
+  for(const key of Object.keys(websiteText))draft[key]=copy(saved,key);
+  return draft;
+}
 function WebsiteEditor(){
   const [draft,edit]=state<any>(null),[notice,say]=state(""),[busy,wait]=state(false);
   async function readSite(){
     wait(true);say("");
-    try{const res=await fetch("/api/store?website=1");if(!res.ok)throw Error();edit(await res.json())}
+    try{const res=await fetch("/api/store?website=1");if(!res.ok)throw Error();edit(websiteDraft(await res.json()))}
     catch{say("Unable to load site settings. Please retry.")}finally{wait(false)}
   }
   async function changeImage(file,key){
@@ -178,7 +183,7 @@ function WebsiteEditor(){
     e.preventDefault();wait(true);say("");
     try{
       const data=await request("main",{action:"PublishWebsite",site:draft});
-      edit(data);window.dispatchEvent(new CustomEvent("branding",{detail:data}));say("Website updated.");
+      edit(websiteDraft(data));window.dispatchEvent(new CustomEvent("branding",{detail:data}));say("Website updated.");
     }catch(e){say(e.message)}finally{wait(false)}
   }
   return <div className="siteEdit">
