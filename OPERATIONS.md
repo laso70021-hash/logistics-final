@@ -4,7 +4,7 @@ The warehouse opens with 96 interactive locations per floor. Use Assign package 
 
 ## Configuration
 
-Use a trusted authenticated Sites gateway with a Cloudflare D1 binding named DB. Apply the ordered SQL migrations under drizzle once. Set WAREHOUSE_OWNER to the lowercase bootstrap account email and GOOGLE_MAPS_API_KEY to a server secret restricted to Routes API and Maps Static API. No credentials or production database are included. Existing gateway identity comes from trusted oai-authenticated-user-id and oai-authenticated-user-email headers. Never expose this server directly with client-controlled identity headers. Hosting manifest identity must match your own deployment.
+Use a trusted authenticated Sites gateway with a Cloudflare D1 binding named DB. Apply the ordered SQL migrations under drizzle once. Set WAREHOUSE_OWNER to the lowercase bootstrap account email and MAPBOX_PUBLIC_TOKEN to a server secret restricted to Mapbox directions, geocoding and static tiles. No credentials or production database are included. Existing gateway identity comes from trusted oai-authenticated-user-id and oai-authenticated-user-email headers. Never expose this server directly with client-controlled identity headers. Hosting manifest identity must match your own deployment.
 
 The site access list is independent of business membership. Add staff under Users & Permissions. New staff register with that email and existing users accept through Businesses. Customers sign in with their authorized package email. Customer access is free. Owner and manager permissions cover the business. Branch Manager is an operational role with visibility across the business. Drivers see assigned shipments only. Platform support inspections are logged.
 
@@ -17,7 +17,7 @@ Use Node 24 and npm ci, then run node tests/warehouse.mjs and node tests/render.
 ## Version 4
 Open Warehouse Map, choose the floor and press Edit Map. Drag a rack or focus it and use arrow keys. Save layout writes the positions for that floor and business. Undo and Reset affect the local draft. If a second editor saved changes, cancel and reopen to use the latest revision.
 
-Scan QR accepts camera frames, an uploaded QR image or a typed ID. Images are decoded on the device. Run node tests/labels.cjs to verify rotated labels. Live Tracking displays Google road routes on Google Maps. Use Settings → Test Google Maps as Super Admin to check access. Active device tracking requests a screen wake lock where supported and requires the tracking page to stay active.
+Scan QR accepts camera frames, an uploaded QR image or a typed ID. Images are decoded on the device. Run node tests/labels.cjs to verify rotated labels. Live Tracking displays Mapbox road routes and ETAs. Use Settings → Test Mapbox as Super Admin to check access. Active device tracking requests a screen wake lock where supported and requires the tracking page to stay active.
 
 ## Account administration
 
@@ -35,7 +35,7 @@ Select Document Center to start with a template, load a shipment or enter a reci
 
 Owners, managers, company admins and accountants can issue financial documents. Warehouse and dispatch roles can issue permitted cargo forms. Warehouse staff can scan a package and record checks independently of stock movements. Drivers are limited to assigned packages. Scanning an unknown valid package ID opens receiving for authorized staff. The user must submit before anything is created. Private check notes stay out of customer tracking.
 
-Road routing uses the server environment variable GOOGLE_MAPS_API_KEY. Routing requests are limited to shipments accessible to the signed-in user. Keep required map attribution visible.
+Road routing uses the server environment variable MAPBOX_PUBLIC_TOKEN. Routing requests are limited to shipments accessible to the signed-in user. Keep required map attribution visible.
 
 ## Document output and branding
 

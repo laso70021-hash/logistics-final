@@ -2247,8 +2247,8 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
               <button onClick={() => route(8)}>Manage accounts</button>
               <button onClick={portal}>Customer dashboard</button>
               {can("Billing") && <button onClick={()=>open("Workspace logo")}>Workspace logo</button>}
-              {account.admin && <GoogleCheck firm={firm}/>}
-              {account.admin && <p>Google Maps · {account.routing?"Configured":"Unavailable"}</p>}
+              {account.admin && <MapboxCheck firm={firm}/>}
+              {account.admin && <p>Mapbox · {account.routing?"Configured":"Unavailable"}</p>}
             </section>
           )}
           {page===27&&<DeliveryTracking {...{firm,data,open,watch,track}} canShare={account.tier>=4&&(can("Dispatch")||account.me==="Driver")}/>}
@@ -3329,7 +3329,7 @@ function journeyTime(seconds){
 function arrival(seconds,stamp){
   return new Date(stamp+seconds*1000).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",timeZoneName:"short"});
 }
-function GoogleCheck({firm}){
+function MapboxCheck({firm}){
   const [status,setStatus]=state(""),[loading,wait]=state(false),[city,change]=state(0),[sample,setSample]=state<any>(null);
   return <div className="mapCheck">
     <select aria-label="Test city" value={city} disabled={loading} onChange={e=>{change(Number(e.target.value));setSample(null);setStatus("")}}>
@@ -3339,37 +3339,100 @@ function GoogleCheck({firm}){
       wait(true);setSample(null);setStatus("");
       try{const check=await request(firm,{action:"CheckMaps",city});
         setSample({...check,stamp:Date.now()});
-        setStatus("Routes API · "+check.roadStatus+" / Maps Static API · "+check.mapStatus)}
+        setStatus("Directions · "+check.roadStatus+" / Street tiles · "+check.mapStatus)}
       catch{setStatus("Unable to check routing.")}
       finally{wait(false)}
-    }}>{loading?"Checking…":"Test Google Maps"}</button>
+    }}>{loading?"Checking…":"Test Mapbox"}</button>
     <p role="status">{status}</p>
     {sample&&<>
       {sample.route&&<p>{(sample.route.distance/1000).toFixed(1)} km · {journeyTime(sample.route.duration)} · ETA {arrival(sample.route.duration,sample.stamp)}</p>}
-      {sample.image?<img src={sample.image} alt="Test road route"/>:<iframe title="Test directions" src={directionsEmbed(sample.from,sample.to)}/>}
-      <a target="_blank" rel="noopener noreferrer" href={mapLink(sample.from,sample.to)}>Open test route in Google Maps</a>
+      <div className="routePanel testStreets"><Streets view={sample}/></div>
     </>}
   </div>
 }
-function directionsEmbed(from,to){
-  return "https://maps.google.com/maps?"+new URLSearchParams({saddr:from,daddr:to,output:"embed"});
-}
-function mapLink(from,to){
-  if(from && to)return "https://www.google.com/maps/dir/?"+new URLSearchParams({api:"1",origin:from,destination:to,travelmode:"driving"});
-  return "https://www.google.com/maps/search/?"+new URLSearchParams({api:"1",query:from||to});
+function Streets({view,gps=null,full=false,resize=null}){
+  const host=useRef(null),runtime=useRef<any>(null);
+  const [ready,init]=state(false),[failed,fail]=state(false);
+  useEffect(()=>{
+    let gone=false;
+    import("leaflet").then(module=>{
+      if(gone||!host.current)return;
+      const L=module.default||module;
+      const map=L.map(host.current,{zoomControl:false,scrollWheelZoom:false,minZoom:1,maxZoom:20}).setView([10,15],2);
+      map.attributionControl.setPrefix(false);
+      const tiles=L.tileLayer("/api/store?tile={z}/{x}/{y}",{
+        tileSize:512,zoomOffset:-1,maxZoom:20,attribution:'<a href="https://www.mapbox.com/about/maps/" target="_blank">© Mapbox</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap</a> · <a href="https://www.mapbox.com/map-feedback/" target="_blank">Improve this map</a>'
+      }).on("tileerror",()=>{if(!gone)fail(true)}).on("tileload",()=>{if(!gone)fail(false)}).addTo(map);
+      const observer=new ResizeObserver(()=>map.invalidateSize());
+      observer.observe(host.current);
+      runtime.current={map,L,observer,lines:L.layerGroup().addTo(map),vehicle:L.layerGroup().addTo(map)};
+      init(true);
+    }).catch(()=>fail(true));
+    return ()=>{gone=true;const rt=runtime.current;rt?.observer.disconnect();rt?.map.remove();runtime.current=null};
+  },[]);
+  const vehicle=gps?[gps.lng,gps.lat]:view?.a;
+  function fit(point=null){
+    const rt=runtime.current;
+    if(!rt)return;
+    if(point)return rt.map.setView([point[1],point[0]],15);
+    const pts=[vehicle,view?.b].filter(Boolean).map(p=>[p[1],p[0]]);
+    if(!pts.length)return rt.map.setView([10,15],2);
+    const bounds=rt.L.latLngBounds(pts);
+    if(rt.path)bounds.extend(rt.path.getBounds());
+    rt.map.fitBounds(bounds,{padding:[36,36],maxZoom:15,animate:false});
+  }
+  useEffect(()=>{
+    const rt=runtime.current;
+    if(!ready||!rt)return;
+    const {L,lines}=rt;
+    lines.clearLayers();rt.path=null;
+    if(view?.route?.geometry){
+      rt.path=L.geoJSON(view.route.geometry,{style:{color:"#286ba9",weight:5,opacity:.92}}).addTo(lines);
+    }
+    if(view?.b)L.circleMarker([view.b[1],view.b[0]],{radius:8,color:"white",weight:3,fillColor:"#078336",fillOpacity:1}).addTo(lines).bindTooltip("Destination");
+    if(!rt.fitted&&(view?.a||view?.b)){fit();rt.fitted=true}
+  },[ready,view]);
+  useEffect(()=>{
+    const rt=runtime.current;
+    if(!ready||!rt)return;
+    rt.vehicle.clearLayers();
+    if(!vehicle)return;
+    const pos=[vehicle[1],vehicle[0]];
+    const icon=rt.L.divIcon({className:gps?"vanPin":"pickupPin",iconSize:gps?[20,36]:[16,16]});
+    rt.L.marker(pos,{icon}).addTo(rt.vehicle).bindTooltip(gps?"Vehicle · "+fmt(gps.t):"Pickup");
+    if(gps&&!rt.map.getBounds().contains(pos))rt.map.panTo(pos);
+  },[ready,vehicle?.[0],vehicle?.[1],gps?.t]);
+  return <div className="roadmap streetsFrame">
+    <div ref={host} className="streets" aria-label="Interactive street map"/>
+    {failed&&<div className="tileError">Map unavailable. Check your connection.</div>}
+    <div className="mapButtons">
+      {resize&&<button title={full?"Close enlarged map":"Enlarge route"} onClick={()=>resize(!full)}>{full?<Minimize/>:<Maximize/>}</button>}
+      <button title="Zoom in" onClick={()=>runtime.current?.map.zoomIn()}><Plus/></button>
+      <button title="Zoom out" onClick={()=>runtime.current?.map.zoomOut()}><Minus/></button>
+      <button title="Fit route" onClick={()=>fit()}><Grid2X2/></button>
+      {vehicle&&<button title={gps?"Vehicle":"Pickup"} onClick={()=>fit(vehicle)}><LocateFixed/></button>}
+      {view?.b&&<button title="Destination" onClick={()=>fit(view.b)}><MapPin/></button>}
+    </div>
+  </div>
 }
 function OnDemandMap(props){
   const [shown,toggle]=state(false);
   return <><button onClick={()=>toggle(!shown)}>{shown?"Hide map":"View on map"}</button>{shown&&<Geo {...props}/>}</>
 }
-function WorldMap({message}){
-  const [place,setPlace]=state("");
+function WorldMap({message,firm}){
+  const [view,setView]=state<any>(null),[note,setNote]=state(""),[busy,wait]=state(false);
   return <div className="routePanel globalMap">
-    <div className="roadmap"><iframe title="Google Maps explorer" src={"https://maps.google.com/maps?output=embed&"+(place?"q="+encodeURIComponent(place):"ll=0,0&z=2")} allowFullScreen/></div>
-    <div className="mapReadout"><span>{message}</span>
-      <form className="mapLinks" onSubmit={e=>{e.preventDefault();setPlace(String(new FormData(e.currentTarget).get("location")).trim())}}>
-        <input aria-label="Explore a location" name="location" placeholder="City, address or coordinates"/><button type="submit">Find</button>
-        <a target="_blank" rel="noopener noreferrer" href={place?mapLink(place,""):"https://www.google.com/maps"}>Open map <ArrowUpRight/></a>
+    <Streets key={JSON.stringify(view)} view={view}/>
+    <div className="mapReadout"><span>{note||message}</span>
+      <form className="mapLinks" onSubmit={async e=>{
+        e.preventDefault();
+        const place=String(new FormData(e.currentTarget).get("location")).trim();
+        if(!place||busy)return;
+        wait(true);
+        try{const {point}=await request(firm,{action:"FindPlace",place});setView({a:point});setNote("Location preview · "+place)}
+        catch(e){setNote(e.message)}finally{wait(false)}
+      }}>
+        <input aria-label="Explore a location" name="location" required maxLength={240} placeholder="City, address or coordinates"/><button disabled={busy} type="submit">{busy?"Finding…":"Find"}</button>
       </form>
     </div>
   </div>
@@ -3378,7 +3441,7 @@ function Geo({firm,id,gps,from,to,large=false,onTime=null}){
   return <RouteView key={JSON.stringify([firm,id,from,to])} {...{firm,id,gps,from,to,large,onTime}}/>;
 }
 function RouteView({firm,id,gps,from,to,large,onTime}){
-  const [full,resize]=state(false),[zoom,scale]=state(0),[focus,center]=state("start");
+  const [full,resize]=state(false);
   const [view,setView]=state<any>(null),[loading,wait]=state(false),[refresh,again]=state(0);
   const last=useRef(0),latest=useRef(gps);latest.current=gps;
   const start=gps?gps.lat+","+gps.lng:from;
@@ -3390,14 +3453,14 @@ function RouteView({firm,id,gps,from,to,large,onTime}){
       last.current=Date.now();
       const at=latest.current;
       try{
-        const result=await request(firm,{action:"ShipmentMap",id,large,zoom,focus});
+        const result=await request(firm,{action:"ShipmentMap",id});
         if(!off){setView({...result,at:result.position||at,stamp:Date.now()});onTime?.(result.route?.duration||0)}
       }catch{if(!off){setView({at});onTime?.(0)}}
       finally{if(!off)wait(false)}
     };
     const timer=setTimeout(load,300);
     return ()=>{off=true;clearTimeout(timer)};
-  },[refresh,zoom,focus,!!gps]);
+  },[refresh,!!gps]);
   useEffect(()=>{
     if(!gps||!view||!view.at || (gps.lat===view.at.lat&&gps.lng===view.at.lng))return;
     const timer=setTimeout(()=>again(x=>x+1),Math.max(0,last.current+60000-Date.now()));
@@ -3408,32 +3471,15 @@ function RouteView({firm,id,gps,from,to,large,onTime}){
     const close=e=>{if(e.key==="Escape")resize(false)};
     window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close);
   },[full]);
-  if(large&&(!start&&!to))return <WorldMap message="No route assigned. Open Details to assign a driver and route."/>;
+  if(large&&(!start&&!to))return <WorldMap firm={firm} message="No route assigned. Open Details to assign a driver and route."/>;
   if(!id||(!start&&!to))return <div className="mapBlank"><MapPin/><b>{id?"Route not set":"No active journey"}</b><span>{id?"Add an origin or destination to see the map.":"Select a shipment with a route to view its location."}</span></div>;
-  const plotted=view?.image&&(gps?.lat!==view.at?.lat||gps?.lng!==view.at?.lng)?view.at:gps;
-  const point=focus==="end"&&to?to:start||to;
   const route=view?.route;
-  const fallback=start&&to&&!zoom?directionsEmbed(start,to):"https://maps.google.com/maps?"+new URLSearchParams({q:point,z:String(zoom||13),output:"embed"});
   return <div className={"routePanel globalMap"+(full?" fullscreen":"")}>
-    <div className="roadmap">
-      {view?.image?<img alt="Shipment route and location" src={view.image}/>:view?
-        <iframe title="Google Maps location" src={fallback} referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/>:
-        <div className="mapBlank"><MapPin/>Locating shipment…</div>}
-      <div className="mapButtons">
-        <button aria-label={full?"Close enlarged map":"Enlarge route"} onClick={()=>resize(!full)}>{full?<Minimize/>:<Maximize/>}</button>
-        <button title="Zoom in" onClick={()=>scale(z=>Math.min(20,(z||12)+1))}><Plus/></button>
-        <button title="Zoom out" onClick={()=>scale(z=>Math.max(1,(z||12)-1))}><Minus/></button>
-        <button title="Fit route" onClick={()=>{center("start");scale(0)}}><Grid2X2/></button>
-      </div>
-    </div>
+    <Streets {...{view,gps,full,resize}}/>
     <div className="mapReadout">
-      <div><b>{plotted?(Date.now()-plotted.t<90000?"Live GPS":"Last GPS")+" · "+fmt(plotted.t):"Planned route · No GPS shared"}</b>
-      <small>{loading?"Updating map…":route?(route.distance/1000).toFixed(1)+" km · "+journeyTime(route.duration)+" · ETA "+arrival(route.duration,view.stamp):view?.image?"Road estimate unavailable":"Open directions for travel time"}</small></div>
-      <div className="mapLinks">
-        {start&&<button onClick={()=>{center("start");scale(15);again(n=>n+1)}}>{gps?"Vehicle":"Pickup"}</button>}
-        {to&&<button onClick={()=>{center("end");scale(15)}}>Destination</button>}
-        <a href={mapLink(start,to)} target="_blank" rel="noopener noreferrer">{start&&to?"Directions":"Open map"} <ArrowUpRight/></a>
-      </div>
+      <div><b>{gps?(Date.now()-gps.t<90000?"Live GPS":"Last GPS")+" · "+fmt(gps.t):"Planned route · No GPS shared"}</b>
+      <small>{loading?"Updating route…":route?(route.distance/1000).toFixed(1)+" km · "+journeyTime(route.duration)+" · ETA "+arrival(route.duration,view.stamp):!start||!to?"Both endpoints are required for an ETA.":"No road estimate. Check pickup and delivery addresses."}</small></div>
+      <button disabled={loading} onClick={()=>again(n=>n+1)}>Refresh route</button>
     </div>
   </div>
 }
@@ -3471,7 +3517,7 @@ function DeliveryTracking({firm,data,open,watch,track,canShare}){
           {d.driver&&<a href={"mailto:"+encodeURIComponent(d.driver)}>{d.driver}</a>}
           <div className="tripTabs">{["Activity","Upcoming trips"].map((s,i)=><button key={s} aria-pressed={panel===i} onClick={()=>show(panel===i?-1:i)}>{s}</button>)}</div>
           <div className="tripEvents" hidden={panel===-1}>{panel===0?JSON.parse(active.history).slice().reverse().map((h,i)=><div key={i}>{h.label}<small>{fmt(h.t)}</small></div>):upcoming.length?upcoming.map(a=><button className="link" key={a.id} onClick={()=>{search("");choose(0);select(a.id);show(0)}}>{a.id} · {a.d?.to||a.customer}</button>):<small>No upcoming trips assigned.</small>}</div>
-        </section></>:<WorldMap message="Select a delivery to view its route."/>}
+        </section></>:<WorldMap firm={firm} message="Select a delivery to view its route."/>}
     </div>
   </section>
 }

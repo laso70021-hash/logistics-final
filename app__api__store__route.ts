@@ -151,10 +151,43 @@ async function handle(req: Request) {
       ),
     });
   }
+  const token=(env as any).MAPBOX_PUBLIC_TOKEN;
+  const tilePath=new URL(req.url).searchParams.get("tile");
+  const mapFetch=(path:string)=>fetch("https://api.mapbox.com/"+path+(path.includes("?")?"&":"?")+"access_token="+encodeURIComponent(token),{signal:AbortSignal.timeout(12000)});
+  const tile=(path:string)=>mapFetch("styles/v1/mapbox/streets-v12/tiles/512/"+path);
+  if(!write&&tilePath){
+    if(!token||!/^\d{1,2}\/\d{1,7}\/\d{1,7}$/.test(tilePath))return deny();
+    const [z,x,y]=tilePath.split("/").map(Number);
+    if(z>20||x>=2**z||y>=2**z)return deny();
+    try{
+      const res=await tile(tilePath);
+      const type=res.headers.get("content-type");
+      if(res.ok&&type?.startsWith("image/"))return new Response(res.body,{headers:{"Content-Type":type,"Cache-Control":"private, max-age=600"}});
+    }catch{}
+    return fail("Map unavailable.",503);
+  }
+  const locate=async (value:string)=>{
+    if(!value?.trim())return null;
+    const v=value.trim().slice(0,240);
+    if(/^[+-]?\d+(?:\.\d+)?,\s*[+-]?\d+(?:\.\d+)?$/.test(v)){
+      const [lat,lng]=v.split(",").map(Number);
+      return Math.abs(lat)<=90&&Math.abs(lng)<=180?[lng,lat]:null;
+    }
+    try{
+      const res=await mapFetch("search/geocode/v6/forward?q="+encodeURIComponent(v)+"&limit=1");
+      if(res.ok)return (await res.json() as any).features?.[0]?.geometry?.coordinates||null;
+    }catch{}
+    return null;
+  };
+  if(action==="FindPlace"){
+    if(!token||typeof body.place!=="string")return fail("Location search unavailable.");
+    const point=await locate(body.place);
+    return point?reply({point}):fail("Location not found. Try city and country, or coordinates.");
+  }
   if(["Road","ShipmentMap","CheckMaps"].includes(action)){
     const demo=action==="CheckMaps";
     if(demo&&!admin)return deny();
-    const token=(env as any).GOOGLE_MAPS_API_KEY;
+
     if(!token)return fail("Routing unavailable.");
     const checks=[
       ["-6.8165,39.2894","-6.7734,39.2459"],
@@ -166,16 +199,6 @@ async function handle(req: Request) {
     ];
     const [from,to]=checks[Number.isInteger(body.city)?body.city:0]||checks[0];
     let d:any={from,to};
-    function diagnosis(message:string){
-      if(/billing/i.test(message))return "Check billing";
-      if(/referr?er/i.test(message))return "Website restriction on server key";
-      if(/IP address|IP restriction/i.test(message))return "Server IP not authorized";
-      if(/not been used|disabled|not activated|enable the API/i.test(message))return "API disabled";
-      if(/invalid|expired/i.test(message))return "Check key";
-      if(/quota/i.test(message))return "Check quota";
-      if(/not authorized|not allowed|blocked/i.test(message))return "Check API permissions";
-      return "Check project access";
-    }
     if(!demo){
       const workspace=await one("SELECT owner,state FROM firms WHERE id=?",firm);
       if(workspace?.state!=="Active")return deny();
@@ -189,68 +212,28 @@ async function handle(req: Request) {
         if(!member || !hasPage(member.role,27) || (member.role==="Driver" && d.driver!==email))return deny();
       }
     }
-    const point=(value:string)=>{
-      const match=value.trim().match(/^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)$/);
-      if(!match)return {address:value};
-      const latitude=Number(match[1]),longitude=Number(match[2]);
-      if(Math.abs(latitude)>90||Math.abs(longitude)>180)return null;
-      return {location:{latLng:{latitude,longitude}}};
-    };
-    const start=d.gps?d.gps.lat+","+d.gps.lng:d.from;
-    const end=d.to;
-    if(!start&&!end)return fail("Add a pickup or delivery address.");
-    const origin=start&&point(start),destination=end&&point(end);
-    if((start&&!origin)||(end&&!destination))return fail("Check the coordinates.");
-    let route=null,roadStatus="No route",mapStatus="Unavailable",encoded="";
-    if(origin&&destination){
+    const [a,b]=await Promise.all([d.gps?[d.gps.lng,d.gps.lat]:locate(d.from),locate(d.to)]);
+    let route=null,roadStatus="Check addresses",mapStatus="Unavailable";
+    if(a&&b){
       try{
-        const response=await fetch("https://routes.googleapis.com/directions/v2:computeRoutes",{
-          method:"POST",
-          headers:{"Content-Type":"application/json","X-Goog-Api-Key":token,"X-Goog-FieldMask":"routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline"},
-          body:JSON.stringify({origin,destination,travelMode:"DRIVE",routingPreference:"TRAFFIC_UNAWARE",polylineQuality:"OVERVIEW"}),
-          signal:AbortSignal.timeout(10000)
-        });
-        const value=await response.json() as any;
-        const r=value.routes?.[0];
-        if(response.ok&&r?.polyline?.encodedPolyline){
-          encoded=r.polyline.encodedPolyline;
-          route={distance:r.distanceMeters,duration:Math.round(parseFloat(r.duration))};
+        const res=await mapFetch("directions/v5/mapbox/driving-traffic/"+a.join(",")+";"+b.join(",")+"?overview=full&geometries=geojson&alternatives=false");
+        const r=res.ok?(await res.json() as any).routes?.[0]:null;
+        if(r?.geometry?.coordinates?.length&&Number.isFinite(r.duration)&&Number.isFinite(r.distance)){
+          route={geometry:r.geometry,distance:r.distance,duration:Math.round(r.duration)};
           roadStatus="Ready";
-        }else if(!response.ok){
-          const reason=value.error?.details?.[0]?.reason;
-          roadStatus="HTTP "+response.status+" · "+diagnosis(value.error?.message||"")+(/^[A-Z_]{2,70}$/.test(reason||"")?" · "+reason:"");
-        }
+        }else roadStatus=res.ok?"No road connection":"HTTP "+res.status;
       }catch{roadStatus="Connection failed"}
     }
-    if(action==="Road")return route?reply({route}):fail("Road route unavailable.");
-    const size=body.large?"620x600":"560x340";
-    const params=new URLSearchParams({size,scale:"2",maptype:"roadmap",format:"jpg",key:token});
-    const cleanAddress=v=>v.replaceAll("|"," ").trim();
-    if(start)params.append("markers","color:0x17243d|label:"+(d.gps?"V":"A")+"|"+cleanAddress(start));
-    if(end)params.append("markers","color:0x059855|label:B|"+cleanAddress(end));
-    if(encoded && encoded.length<9900)params.set("path","weight:5|color:0x1769c9ff|enc:"+encoded);
-    if(Number.isInteger(body.zoom)&&body.zoom>0&&body.zoom<=20){
-      params.set("center",cleanAddress(body.focus==="end"&&end?end:start||end));
-      params.set("zoom",String(body.zoom));
+    if(action==="Road"&&!route)return fail("Road route unavailable.");
+    if(demo){
+      try{
+        const check=await tile("0/0/0");
+        mapStatus=check.ok&&check.headers.get("content-type")?.startsWith("image/")?"Ready":"HTTP "+check.status;
+        await check.body?.cancel();
+      }catch{mapStatus="Connection failed"}
+      return reply({roadStatus,mapStatus,route,a,b});
     }
-    let image="";
-    try{
-      const res=await fetch("https://maps.googleapis.com/maps/api/staticmap?"+params.toString(),{signal:AbortSignal.timeout(10000)});
-      if(res.ok&&res.headers.get("content-type")?.startsWith("image/")){
-        mapStatus="Ready";
-        if(!demo||route){
-          const bytes=new Uint8Array(await res.arrayBuffer());
-          let str="";
-          for(let i=0;i<bytes.length;i+=8192)str+=String.fromCharCode(...bytes.subarray(i,i+8192));
-          image="data:image/jpeg;base64,"+btoa(str);
-        }
-      }else{
-        const why=await res.text();
-        mapStatus="HTTP "+res.status+" · "+diagnosis(why);
-      }
-    }catch{mapStatus="Connection failed"}
-    if(demo)return reply({roadStatus,mapStatus,route,image,from,to});
-    return reply({image,route,position:d.gps||null});
+    return reply({a,b,route,position:d.gps||null});
   }
   // A business is visible as a provider only to its members and linked customers.
   const linkedProviders = `SELECT f.id,f.name FROM firms f WHERE f.state='Active' AND (
@@ -844,7 +827,7 @@ async function handle(req: Request) {
         )
       ).map((r) => ({ ...r, positions: JSON.parse(r.positions) })),
       tier,
-      routing: admin ? !!(env as any).GOOGLE_MAPS_API_KEY : undefined,
+      routing: admin ? !!(env as any).MAPBOX_PUBLIC_TOKEN : undefined,
       logo:f.logo, canPaper, canScan:canScan || me==="Driver",
       directory: directory.map(row => ({...row,profile:JSON.parse(row.profile)})),
       kind: f.kind,

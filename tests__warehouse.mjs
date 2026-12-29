@@ -254,7 +254,7 @@ const catalog=await import('data:text/javascript,'+encodeURIComponent(stripTypeS
 assert.equal(catalog.totals(doc).total,118500)
 const logos=new Map()
 env.BUCKET={put:(k,v)=>logos.set(k,v),get:k=>logos.has(k)?{body:logos.get(k),arrayBuffer:async()=>logos.get(k).buffer}:null,delete:k=>logos.delete(k)}
-env.GOOGLE_MAPS_API_KEY='test-only-routing-value'
+env.MAPBOX_PUBLIC_TOKEN='test-only-routing-value'
 await issue('Logo',{image:'invalid'},409)
 const png=(await (await import('sharp')).default({create:{width:45,height:30,channels:3,background:'blue'}}).png().toBuffer()).toString('base64')
 await issue('Logo',{image:png,previewOnly:true})
@@ -300,31 +300,39 @@ assert((await issue('DocumentList')).length>20)
 await issue('Logo',{image:''})
 assert.equal(logos.size,0)
 const origFetch=globalThis.fetch
-globalThis.fetch=async()=>Response.json({routes:[{polyline:{encodedPolyline:"mock"},distanceMeters:4000,duration:"600s",token:'private'}]})
+globalThis.fetch=async()=>Response.json({routes:[{geometry:{type:"LineString",coordinates:[[39,-6],[38,-4]]},distance:4000,duration:600.2,token:'private'}]})
 const road=await issue('Road',{id:'A'})
 assert.equal(road.route.distance,4000)
 assert(!JSON.stringify(road).includes('private'))
 await call('readonly2',tenant,{action:'Road',id:'A'},403)
 const mockRoutes=globalThis.fetch
-globalThis.fetch=async(url,options)=>url.includes("staticmap")?new Response(new Uint8Array([1,2,3]),{headers:{"Content-Type":"image/jpeg"}}):mockRoutes(url,options)
+globalThis.fetch=async(url,options)=>url.includes("/tiles/")?new Response(new Uint8Array([1,2,3]),{headers:{"Content-Type":"image/jpeg"}}):mockRoutes(url,options)
 const mapped=await issue("ShipmentMap",{id:"A"})
-assert.equal(mapped.image,"data:image/jpeg;base64,AQID")
+assert.deepEqual(mapped.route.geometry.coordinates,[[39,-6],[38,-4]])
+assert.deepEqual(mapped.a,[39,-6])
+assert.deepEqual(mapped.b,[38,-4])
+globalThis.fetch=async url=>{
+ assert(url.startsWith('https://api.mapbox.com/search/geocode/v6/forward?'))
+ return Response.json({features:[{geometry:{coordinates:[139.7671,35.6812]}}]})
+}
+assert.deepEqual((await issue("FindPlace",{place:"Tokyo"})).point,[139.7671,35.6812])
+globalThis.fetch=async(url,options)=>url.includes("/tiles/")?new Response(new Uint8Array([1,2,3]),{headers:{"Content-Type":"image/jpeg"}}):mockRoutes(url,options)
 assert.equal(mapped.route.duration,600)
 assert(!JSON.stringify(mapped).includes("test-only-routing-value"))
 await call("readonly2",tenant,{action:"ShipmentMap",id:"A"},403)
 await issue("CheckMaps",{},403)
 for(let city=0;city<6;city++){
  const test=await call('a','main',{action:'CheckMaps',city})
- assert.equal(test.roadStatus,'Ready')
+ assert.equal(test.roadStatus,'Ready');assert.equal(test.mapStatus,'Ready')
  assert.equal(test.route.duration,600)
 }
-globalThis.fetch=async(url,options)=>url.includes('staticmap')?new Response('not authorized',{status:403}):mockRoutes(url,options)
+globalThis.fetch=async(url,options)=>url.includes('/tiles/')?new Response('not authorized',{status:403}):mockRoutes(url,options)
 const partialMap=await issue('ShipmentMap',{id:'A'})
 assert.equal(partialMap.route.duration,600)
-assert.equal(partialMap.image,'')
+assert.equal(partialMap.image,undefined)
 globalThis.fetch=async()=>Response.json({error:{message:'IP address not allowed',details:[{reason:'ACCESS_DENIED'}]}},{status:403})
 const denied=await call('a','main',{action:'CheckMaps'})
-assert.match(denied.roadStatus,/Server IP not authorized/)
+assert.equal(denied.roadStatus,"HTTP 403")
 assert.equal(denied.route,null)
 globalThis.fetch=origFetch
 console.log(n,'total requests including documents, plan limits, scan log, routing and branding')
