@@ -3,6 +3,9 @@ import {dirname} from 'node:path'
 const files={
   "tests__print.cjs": "tests/print.cjs",
   "drizzle__0006_documents.sql": "drizzle/0006_documents.sql",
+  "tests__access.mjs": "tests/access.mjs",
+  "drizzle__0007_login.sql": "drizzle/0007_login.sql",
+  "app__api__store__auth.ts": "app/api/store/auth.ts",
   "drizzle__0005_account_profile.sql": "drizzle/0005_account_profile.sql",
   "drizzle__0004_bin_cards.sql": "drizzle/0004_bin_cards.sql",
   "app__api__store__route.ts": "app/api/store/route.ts",

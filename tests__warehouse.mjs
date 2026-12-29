@@ -3,10 +3,10 @@ import {readFileSync} from 'node:fs'
 import {stripTypeScriptTypes} from 'node:module'
 import assert from 'node:assert/strict'
 const sql=new DatabaseSync(':memory:')
-for(let f of ['0000_storage','0001_business','0002_operations','0003_rack_positions','0004_bin_cards','0005_account_profile','0006_documents'])sql.exec(readFileSync('drizzle/'+f+'.sql','utf8'))
+for(let f of ['0000_storage','0001_business','0002_operations','0003_rack_positions','0004_bin_cards','0005_account_profile','0006_documents','0007_login'])sql.exec(readFileSync('drizzle/'+f+'.sql','utf8'))
 function stmt(s,v=[]){return {bind:(...args)=>stmt(s,args),run:()=>({meta:sql.prepare(s).run(...v)}),first:()=>sql.prepare(s).get(...v),all:()=>({results:sql.prepare(s).all(...v)})}}
 globalThis.env={WAREHOUSE_OWNER:'admin@test.example',DB:{prepare:stmt,batch:x=>x.map(i=>i.run())}}
-const code=readFileSync('app/plans.ts','utf8')+'\n'+readFileSync('app/api/store/route.ts','utf8').split('\n').slice(2).join('\n')
+const code=readFileSync('app/api/store/auth.ts','utf8')+'\n'+readFileSync('app/plans.ts','utf8')+'\n'+readFileSync('app/api/store/route.ts','utf8').split('\n').slice(3).join('\n')
 const api=await import('data:text/javascript,'+encodeURIComponent(stripTypeScriptTypes(code)))
 let n=0
 async function call(u,firm,body,status=200,active=''){
@@ -393,3 +393,67 @@ assert(!frozen.providers.length&&!frozen.requests.length&&!frozen.mine.length)
 await call('driver-south',south,null,403)
 assert.equal((await call('owner-north',north)).parcels.length,2)
 console.log(n+' requests, '+(logins.length+1)+' distinct isolation identities including Super Admin, Company, Agent and customers')
+
+// Auth tests use the production request handler with no gateway headers on local sign-ins.
+const authCall=async(body,cookie='',status=200,admin=false)=>{
+ const req=new Request('https://site.test/api/store',{method:body?'POST':'GET',headers:{'content-type':'application/json',cookie,...admin?{'oai-authenticated-user-id':'a','oai-authenticated-user-email':'admin@test.example'}:{}},body:body?JSON.stringify(body):undefined})
+ const response=await api.GET(req)
+ const data=await response.json()
+ assert.equal(response.status,status,body?.auth+' '+data.error)
+ n++
+ return {...data,cookie:response.headers.get('set-cookie')?.split(';')[0]}
+}
+const ask=async(email,kind,purpose='register')=>{
+ await authCall({auth:'request',email,kind,purpose,name:'Acme Warehouse'})
+ const queue=await authCall({auth:'queue'},'',200,true)
+ const {nonce}=queue.items.find(x=>x.email===email)
+ return (await authCall({auth:'issue',nonce},'',200,true)).code
+}
+const pass=crypto.randomUUID()
+await authCall({auth:'queue'},'',403)
+for(const kind of ['Company','Agent','Staff','Customer']){
+ const email='signin-'+kind.toLowerCase()+'@test.com'
+ if(kind==='Staff')await call('owner-north',north,{action:'Invite',email,role:'Accountant'})
+ const code=await ask(email,kind)
+ const fields={auth:'activate',password:pass,email,code}
+ await authCall({...fields,code:'invalid'},'',403)
+ const first=await authCall(fields)
+ assert(first.cookie?.startsWith('__Host-swahivo='))
+ await authCall(fields,'',403)
+ const session=await authCall(null,first.cookie)
+ assert.equal(session.loginKind,kind)
+ assert.equal(catalog.landing(session).role,kind==='Staff'?'Accountant':kind==='Customer'?'Customer':'Owner')
+ if(kind==='Agent'||kind==='Company')assert.equal(session.accounts[0].kind,kind)
+ await authCall({auth:'queue'},first.cookie,403)
+ await authCall({action:'DocumentList',firm:south},first.cookie,403)
+ const signIn={auth:'login',email,password:pass}
+ await authCall({...signIn,password:crypto.randomUUID()},'',401)
+ const second=await authCall(signIn)
+ await authCall({auth:'logout'},first.cookie)
+ await authCall(null,first.cookie,401)
+ const newPass=crypto.randomUUID()
+ const reset={auth:'reset',email,password:newPass,code:await ask(email,kind,'reset')}
+ await authCall(reset)
+ await authCall(reset,'',403)
+ await authCall(null,second.cookie,401)
+ await authCall(signIn,'',401)
+ await authCall({...signIn,password:newPass})
+}
+console.log(n+' requests including activation, login, logout, code replay, reset and revocation')
+env.AUTH_FROM_EMAIL='no-reply@example.invalid'
+env.RESEND_API_KEY='test-only'
+let mailed=''
+globalThis.fetch=async(url,options)=>{
+ assert.equal(url,'https://api.resend.com/emails')
+ const data=JSON.parse(options.body)
+ assert.deepEqual(data.to,['mail@test.invalid'])
+ mailed=data.text.match(/[a-f0-9]{24}/)[0]
+ return Response.json({id:'test'})
+}
+const automated={auth:'request',email:'mail@test.invalid',kind:'Customer',purpose:'register'}
+assert((await authCall(automated)).automatic)
+await authCall({...automated,auth:'activate',code:mailed,password:pass})
+await authCall({...automated,purpose:'reset'})
+await authCall({...automated,auth:'reset',code:mailed,password:crypto.randomUUID()})
+globalThis.fetch=origFetch
+console.log(n+' requests including simulated email delivery')

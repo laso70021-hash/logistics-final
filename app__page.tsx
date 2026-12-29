@@ -119,7 +119,99 @@ async function request(firm = "", body = null, context=firm) {
   if (!r.ok) throw Object.assign(new Error(value.error || "Please try again."),{status:r.status});
   return value;
 }
+async function signOut(){
+  try{
+    await request("",{auth:"logout"});
+    window.location.replace("/?login=1");
+  }catch{alert("Unable to sign out. Please try again.")}
+}
+function AccessForm(){
+  const [mode,setMode]=state("login"),[kind,choose]=state("Company"),[email,setEmail]=state("");
+  const [message,notify]=state(""),[problem,warn]=state(""),[busy,wait]=state(false);
+  const titles={login:"Welcome back",register:"Create your account",forgot:"Forgot password?",activate:"Activate account",reset:"Reset password"};
+  const chooseMode=next=>{setMode(next);notify("");warn("")};
+  const codeStep=mode==="activate"||mode==="reset";
+  const registration=mode==="register";
+  const business=registration&&["Company","Agent"].includes(kind);
+  async function submit(e){
+    e.preventDefault();
+    const data=Object.fromEntries(new FormData(e.currentTarget));
+    if(codeStep && data.password!==data.confirm)return warn("Passwords do not match.");
+    wait(true);warn("");notify("");
+    try{
+      if(registration || mode==="forgot"){
+        const sent=await request("",{auth:"request",email,kind,name:data.name,purpose:registration?"register":"reset"});
+        chooseMode(registration?"activate":"reset");
+        notify(sent.automatic?"If eligible, check your inbox for a one-time code. If it does not arrive, contact your administrator.":"If eligible, your request is with the platform administrator. Contact them to verify your identity and receive a one-time code.");
+      }else{
+        await request("",{auth:mode,email,password:data.password,code:data.code});
+        if(mode==="reset"){chooseMode("login");notify("Password changed. Sign in with your new password.");}
+        else{
+          const session=await request();
+          if(session.email!==email.trim().toLowerCase()||session.loginKind==="Gateway")throw Error("Session unavailable. Please allow cookies and sign in again.");
+          window.location.replace("/");
+        }
+      }
+    }catch(e){warn(e.message)}finally{wait(false)}
+  }
+  return <div className="signPage">
+    <section className="accessPanel">
+      <div className="accessBrand"><Box size={34}/><div>SWAHIVO<small>Warehouse</small></div></div>
+      <h1>{titles[mode]}</h1>
+      {mode==="login"&&<p>Sign in to your warehouse dashboard.</p>}
+      {mode==="forgot"&&<p>Request a recovery code for your registered email.</p>}
+      {message&&<p className="accessInfo" role="status">{message}</p>}
+      <form key={mode} onSubmit={submit}>
+        {registration&&<label>Account type<select value={kind} onChange={e=>choose(e.target.value)}>{["Company","Agent","Staff","Customer"].map(k=><option key={k}>{k}</option>)}</select></label>}
+        {business&&<label>{kind} name<input name="name" required maxLength={60} autoComplete="organization"/></label>}
+        {registration&&kind==="Staff"&&<p>Use the email invited by your company. Your assigned role will open automatically.</p>}
+        <label>Email address<input value={email} type="email" name="email" required maxLength={200} autoComplete="username" placeholder="name@company.com" onChange={e=>setEmail(e.target.value)}/></label>
+        {codeStep&&<label>One-time code<input autoComplete="one-time-code" name="code" required placeholder="Enter your code"/></label>}
+        {(mode==="login"||codeStep)&&<label>{codeStep?"New password":"Password"}<input type="password" name="password" required minLength={15} maxLength={256} autoComplete={codeStep?"new-password":"current-password"}/>{codeStep&&<small>At least 15 characters</small>}</label>}
+        {codeStep&&<label>Confirm password<input type="password" name="confirm" required minLength={15} maxLength={256} autoComplete="new-password"/></label>}
+        {mode==="login"&&<button type="button" className="link forgot" onClick={()=>chooseMode("forgot")}>Forgot password?</button>}
+        {business&&<p>New businesses start on Agent at TZS 49,000 per month. Activation creates an invoice. No automatic payment.</p>}
+        {problem&&<p role="alert">{problem}</p>}
+        <button disabled={busy} className="primary">{busy?"Please wait…":({login:"Sign in",register:"Request activation",forgot:"Request recovery code",activate:"Activate and sign in",reset:"Save new password"})[mode]}<ArrowRight size={17}/></button>
+      </form>
+      <div className="accessLinks">
+        {mode==="login"?<button className="link" onClick={()=>chooseMode("register")}>Create account</button>:<button className="link" onClick={()=>chooseMode("login")}>Back to sign in</button>}
+        {(mode==="forgot"||registration||mode==="login")&&<button className="link" onClick={()=>chooseMode(mode==="forgot"?"reset":"activate")}>{mode==="forgot"?"I have a recovery code":"I have an activation code"}</button>}
+      </div>
+      {mode==="login"&&<a className="adminEntry" target="_top" href="/signin-with-chatgpt?return_to=%2F%3Fgateway%3D1">Administrator or existing ChatGPT sign-in</a>}
+    </section>
+  </div>
+}
+function AccessRequests(){
+  const [items,setItems]=state<any[]>([]),[issued,setIssued]=state<any>(null),[problem,warn]=state(""),[busy,wait]=state(false);
+  async function act(auth="queue",item=null){
+    if(busy)return;
+    wait(true);warn("");setIssued(null);
+    try{
+      if(auth!=="queue"){
+        if(auth==="issue"&&!confirm("Have you independently verified the identity and email ownership of "+item.email+"? This code grants access to the linked account."))return;
+        const result=await request("",{auth,nonce:item.nonce});
+        if(result.code)setIssued({email:item.email,code:result.code});
+      }
+      setItems((await request("",{auth:"queue"})).items);
+    }catch(e){warn(e.message)}finally{wait(false)}
+  }
+  useEffect(()=>{act()},[]);
+  return <section className="pad authQueue">
+    <div className="bar"><h3>Sign-in requests</h3><button disabled={busy} onClick={()=>act()}>Refresh</button></div>
+    {problem&&<p role="alert">{problem}</p>}
+    {issued&&<div className="accessInfo"><p>Share privately with {issued.email} only. Expires in 15 minutes.</p><code>{issued.code}</code><button onClick={()=>setIssued(null)}>Hide code</button></div>}
+    {!items.length&&!busy&&<p>No pending requests.</p>}
+    {items.map(i=><div className="staff" key={i.nonce}>
+      <div><b>{i.email}</b><small>{i.purpose==="register"?i.kind+" activation · "+i.name:"Password reset"} · {fmt(i.created)}</small></div>
+      <button disabled={busy} onClick={()=>act("issue",i)}>{i.expires>Date.now()?"Replace code":"Issue code"}</button>
+      <button disabled={busy} onClick={()=>act("dismiss",i)}>Dismiss</button>
+    </div>)}
+  </section>
+}
+
 export default function App() {
+  const [needsLogin,showLogin]=state(false);
   const [customer, view] = state(false);
   const [returning,setReturning]=state(false);
   const [session, save] = state<any>(null),
@@ -153,15 +245,19 @@ export default function App() {
       if(ticket!==sequence.current)return;
       roleSelections.clear();
       current.current={email:"",firm:""};
-      save(null);switchTo("");view(false);warn(e.message);
+      save(null);switchTo("");view(false);showLogin(e.status===401);warn(e.message);
     }
   }
   useEffect(() => {
-    load();
+    const query=new URLSearchParams(window.location.search);
+    if(query.has("login"))showLogin(true);
+    else if(query.has("gateway"))request("",{auth:"gateway"}).then(()=>window.location.replace("/")).catch(()=>showLogin(true));
+    else load();
     function restore(e){if(e.persisted)window.location.reload()}
     window.addEventListener("pageshow",restore);
     return ()=>window.removeEventListener("pageshow",restore);
   }, []);
+  if(needsLogin)return <AccessForm/>;
   if (customer && session)
     return <Portal session={session} load={load} back={(picker=false) => {setReturning(picker===true);view(false)}} />;
   if (firm)
@@ -184,7 +280,7 @@ export default function App() {
         </button>
       )}
       {session ? (
-        <Accounts {...{ session, firm, load }} />
+        <><Accounts {...{ session, firm, load }} /><button onClick={signOut}>Sign out</button></>
       ) : (
         message || "Opening your warehouse…"
       )}
@@ -1304,6 +1400,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         {line(22,Bell,"Notifications")}
         <button onClick={()=>open("Switch role")}><UserRoundCog/>Switch role</button>
         {!links.includes(23) && line(23,Settings2,"Settings")}
+        <button onClick={signOut}><ArrowRight/>Sign out</button>
       </aside>
       {menu && <div className="shade" onClick={() => toggle(false)} />}
 
@@ -1467,11 +1564,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                 {account.effective}
               </h3>
               <p>
-                The owner and pending invitations each use one seat. Staff must
-                also have access to this private site. Give them the site link
-                and ask them to sign in with the invited email, then open
-                Businesses to join. No email is sent. The site owner must grant
-                site access separately.
+                The owner and pending invitations each use one seat. Share the site link with staff and ask them to register using their invited email. Existing users can accept invitations under Businesses.
               </p>
               <form
                 className="actions"
@@ -1750,6 +1843,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
           )}
           {page === 12 && account.admin && (
             <>
+              <AccessRequests/>
               <section>
                 <div className="bar">
                   <h3>Companies & individual agents</h3>
@@ -3374,6 +3468,7 @@ function Portal({ session, back, load }) {
       <div className="brand"><div><Box/></div><span>SWAHIVO<small>Customer portal</small></span></div>
       {["Customer dashboard","My shipments","Service requests"].map((name,i)=><button key={name} className={panel===i?"active":""} onClick={()=>{selectPanel(i);showDrawer(false)}}>{i===0?<LayoutDashboard/>:i===1?<Package/>:<Truck/>}{name}</button>)}
       <button onClick={()=>back(true)}><UserRoundCog/>Switch role</button>
+      <button onClick={signOut}><ArrowRight/>Sign out</button>
     </aside>
     {drawer && <div className="shade" onClick={()=>showDrawer(false)}/>}
     <main><article className="portal">

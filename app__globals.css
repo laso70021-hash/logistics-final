@@ -2054,3 +2054,20 @@ footer span:nth-child(5):before {
 .priorities>div{display:flex;gap:9px;flex-wrap:wrap}
 .priorities button{color:#095abc;border-color:#c2dcfb}
 .portal section[hidden]{display:none}
+.signPage{display:grid;min-height:100dvh;place-items:center;padding:24px 16px;background:linear-gradient(145deg,#e8f2ff,#f7faff 55%,#edf3fb)}
+.accessPanel{width:min(444px,100%);padding:clamp(22px,5vw,36px);border:1px solid #dae5f4;box-shadow:0 12px 50px #11326410;border-radius:16px}
+.accessBrand{display:flex;align-items:center;gap:10px;color:#11294a;font-size:21px;font-weight:750;letter-spacing:.5px;margin-bottom:28px}
+.accessBrand svg{color:#0969ef}
+.accessBrand small,.accessPanel label small,.authQueue small{display:block;color:#61728a;font-size:12px;font-weight:400;margin-top:3px}
+.accessPanel h1{font-size:26px;margin:0 0 9px}
+.accessPanel p,.authQueue p{color:#566980;line-height:1.5}
+.accessPanel form{margin:22px 0 0;display:block}
+.accessPanel label{font-weight:600}
+.accessPanel input,.accessPanel select,.accessPanel button.primary{display:flex;width:100%;height:44px;margin-top:7px;justify-content:center}
+.accessPanel .forgot{margin:-6px 0 12px auto}
+.accessLinks{margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.adminEntry{display:block;border-top:1px solid #e2eaf4;margin-top:20px;padding-top:16px;font-size:12px;text-align:center;color:#456281}
+.accessInfo{background:#eef6ff;border-radius:8px;padding:12px}
+.accessPanel [role=alert],.authQueue [role=alert]{color:#ab2737}
+.authQueue{margin-bottom:14px;overflow-wrap:anywhere}
+.authQueue code{display:block;margin-bottom:8px;font-size:16px;user-select:all}

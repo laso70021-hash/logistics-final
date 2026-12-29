@@ -155,5 +155,5 @@ export function hasPage(role, page) {
 export function landing(session, preferred="") {
   const account=session.accounts.find(a=>a.id===preferred) || session.accounts[0];
   if(account)return {firm:account.id,role:session.admin && account.id==="main"?"Super Admin":account.role};
-  return {firm:"",role:session.mine.length || session.requests.length ? "Customer":"Accounts"};
+  return {firm:"",role:session.loginKind==="Customer" || session.mine.length || session.requests.length ? "Customer":"Accounts"};
 }

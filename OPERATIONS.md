@@ -4,9 +4,9 @@ The warehouse opens with 96 interactive locations per floor. Use Assign package 
 
 ## Configuration
 
-Use a trusted authenticated Sites gateway with a Cloudflare D1 binding named DB. Apply the ordered SQL migrations under drizzle once. Set WAREHOUSE_OWNER to the lowercase bootstrap account email and MAPBOX_PUBLIC_TOKEN to a domain-restricted public Mapbox token. No credentials or production database are included. Identity comes from trusted oai-authenticated-user-id and oai-authenticated-user-email headers. Never expose this server directly with client-controlled identity headers. Hosting manifest identity must match your own deployment.
+Use a trusted authenticated Sites gateway with a Cloudflare D1 binding named DB. Apply the ordered SQL migrations under drizzle once. Set WAREHOUSE_OWNER to the lowercase bootstrap account email and MAPBOX_PUBLIC_TOKEN to a domain-restricted public Mapbox token. No credentials or production database are included. Existing gateway identity comes from trusted oai-authenticated-user-id and oai-authenticated-user-email headers. Never expose this server directly with client-controlled identity headers. Hosting manifest identity must match your own deployment.
 
-The site access list is independent of business membership. Invite staff to the site and add their email under Users & Permissions. They accept through Businesses. Customers sign in with their authorized package email. Customer access is free. Owner and manager permissions cover the business. Branch Manager is an operational role with visibility across the business. Drivers see assigned shipments only. Platform support inspections are logged.
+The site access list is independent of business membership. Add staff under Users & Permissions. New staff register with that email and existing users accept through Businesses. Customers sign in with their authorized package email. Customer access is free. Owner and manager permissions cover the business. Branch Manager is an operational role with visibility across the business. Drivers see assigned shipments only. Platform support inspections are logged.
 
 Billing is manual in TZS. Confirm only independently verified funds in Billing Admin. Renewal is evaluated when a workspace is accessed. Changing plans starts a new term and replaces the previous open bill. Shipment limits reset monthly in East Africa time. Platform administrators have all modules for testing.
 
@@ -52,3 +52,11 @@ Run node tests/render.cjs and node tests/warehouse.mjs to check dashboard visibi
 A new page starts with the platform dashboard for its administrator, otherwise the earliest active owned workspace followed by the earliest joined workspace. Customers with linked shipments or prior requests open the customer dashboard when they have no workspace. Pending invites require acceptance. Service providers are limited to active businesses linked by membership, shipment or request history. A reload clears temporary role selections.
 
 The isolated test suite uses a disposable in-memory database and synthetic gateway identities. It tests signed-in routing, role changes, suspension, read and write restrictions and document, tracking and logo isolation. It does not perform third-party authentication or provision live users.
+
+## Email accounts
+
+Open /?login=1 for the local sign-in form. Hosting must allow anonymous page visits for users without a ChatGPT account. The API still requires a valid session or a trusted gateway identity for warehouse records. Never forward untrusted identity headers. The platform owner continues to use gateway sign-in. Email users have 12-hour sessions. Sign out ends the session, and resetting a password invalidates every previous email session.
+
+Registration and recovery require a one-time code. Super Admin → Sign-in requests shows pending requests for 24 hours. Independently verify control of the requested mailbox before issuing any code. Deliver it privately to the verified address. Replacement invalidates the old code. Codes expire after 15 minutes. For automatic email delivery configure RESEND_API_KEY as a secret and AUTH_FROM_EMAIL as a verified sender, then redeploy. These settings are optional. Without them use the manual process. Staff must use their invitation email. A new Company or Agent starts the existing invoiced plan on activation. Use the existing account email to preserve memberships.
+
+Run node tests/access.mjs to test the Worker and database locally. Run node tests/warehouse.mjs for the account, email transport simulation, dashboard and isolation checks.

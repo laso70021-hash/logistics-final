@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { validLayout, plans, permissions, papers, designs, totals, hasPage } from "../../plans";
+import { authenticate } from "./auth";
 const reply = (data, status = 200) =>
   Response.json(data, {
     status,
@@ -22,13 +23,6 @@ function next(t) {
   return d.getTime();
 }
 async function handle(req: Request) {
-  const uid = req.headers.get("oai-authenticated-user-id"),
-    email = req.headers
-      .get("oai-authenticated-user-email")
-      ?.trim()
-      .toLowerCase();
-  if (!uid || !email)
-    return fail("Sign in with your approved account.", 401);
   const db = (env as any).DB,
     s = (sql, ...args) =>
       args.length ? db.prepare(sql).bind(...args) : db.prepare(sql);
@@ -44,6 +38,9 @@ async function handle(req: Request) {
     return fail("Invalid request", 403);
   const body = write ? await req.json() : {},
     { action: requested, id, customer, product, weight, spot, history, plan, role } = body;
+  const identity = await authenticate(req,db,body,(env as any).WAREHOUSE_OWNER?.trim().toLowerCase(),next,env);
+  if(identity instanceof Response)return identity;
+  const {uid,email}=identity;
   const ok = () => reply({ ok: true }),
     deny = () => fail("Your role does not allow this action.", 403);
   const make = (id, name) =>
@@ -57,12 +54,12 @@ async function handle(req: Request) {
       next(t),
     );
   if (
-    email === (env as any).WAREHOUSE_OWNER &&
+    identity.kind==="Gateway" && email === (env as any).WAREHOUSE_OWNER &&
     !(await one("SELECT id FROM firms WHERE id='main'"))
   )
     await make("main", "Swahivo").run();
   const selectedRole = req.headers.get("X-Workspace-Role");
-  const platformOwner = !selectedRole && !!(await one(
+  const platformOwner = identity.kind==="Gateway" && !selectedRole && !!(await one(
     "SELECT id FROM firms WHERE id='main' AND owner=?",
     uid,
   ));
@@ -231,6 +228,7 @@ async function handle(req: Request) {
     return reply({
 
       accounts,
+      loginKind:identity.kind,
       invites,
       email,
       admin,
