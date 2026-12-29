@@ -1,6 +1,8 @@
 import {mkdirSync,copyFileSync,existsSync,writeFileSync} from 'node:fs'
 import {dirname} from 'node:path'
 const files={
+  "drizzle__0005_account_profile.sql": "drizzle/0005_account_profile.sql",
+  "drizzle__0004_bin_cards.sql": "drizzle/0004_bin_cards.sql",
   "app__api__store__route.ts": "app/api/store/route.ts",
   "app__globals.css": "app/globals.css",
   "app__layout.tsx": "app/layout.tsx",

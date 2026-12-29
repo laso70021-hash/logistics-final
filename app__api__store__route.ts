@@ -43,7 +43,7 @@ async function handle(req: Request) {
   )
     return fail("Invalid request", 403);
   const body = write ? await req.json() : {},
-    { action, id, customer, product, weight, spot, history, plan, role } = body;
+    { action: requested, id, customer, product, weight, spot, history, plan, role } = body;
   const ok = () => reply({ ok: true }),
     deny = () => fail("Your role does not allow this action.", 403);
   const make = (id, name) =>
@@ -66,6 +66,10 @@ async function handle(req: Request) {
     uid,
   ));
   const firm = write ? body.firm : new URL(req.url).searchParams.get("firm");
+  const elevated = ["AdminEditAccount", "AdminDeleteAccount", "AdminSubscribe", "AdminRequest"].includes(requested);
+  if (elevated && (!admin || !firm || firm === "main" || !Number.isSafeInteger(body.revision)))
+    return deny();
+  const action = elevated ? requested.slice(5) : requested;
   if (action === "Create") {
     const name = String(body.name || "").trim();
     if (!name || name.length > 60) return fail("Enter a business name.");
@@ -102,17 +106,14 @@ async function handle(req: Request) {
       JSON.stringify(detail),
       status,
     );
-  if (
-    action === "State" &&
-    admin &&
-    id !== "main" &&
-    ["Active", "Suspended"].includes(body.state)
-  ) {
-    await db.batch([
-      s("UPDATE firms SET state=? WHERE id=?", body.state, id),
-      s("INSERT INTO audit VALUES(?,?,?,?)", id, email, body.state, t),
+  if (action === "State") {
+    if (!admin || !id || id === "main" || !["Active","Suspended"].includes(body.state)) return deny();
+    const result = await db.batch([
+      s("UPDATE firms SET state=?,revision=revision+1 WHERE id=? AND state<>? AND revision=?",
+        body.state, id, body.state, body.revision ?? -1),
+      s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1", id, email, body.state, t),
     ]);
-    return ok();
+    return result[0].meta.changes ? ok() : fail("Account changed. Refresh the directory.");
   }
   if (admin && action === "Inspect") {
     await s(
@@ -257,9 +258,11 @@ async function handle(req: Request) {
     return r.meta.changes ? ok() : fail("Quote no longer pending.");
   }
   const f = await one("SELECT * FROM firms WHERE id=?", firm || "");
-  if (!f || f.state === "Suspended") return deny();
+  if (!f || (f.state === "Suspended" && !elevated)) return deny();
+  if (elevated && body.revision !== f.revision)
+    return fail("Account changed. Reopen the account to review its current details.");
   const owner = f.owner === uid,
-    me = owner
+    me = owner || elevated
       ? "Owner"
       : (await one("SELECT role FROM staff WHERE firm=? AND uid=?", firm, uid))
           ?.role;
@@ -276,19 +279,20 @@ async function handle(req: Request) {
     "SELECT email,role,uid FROM staff WHERE firm=? ORDER BY rowid",
     firm,
   );
-  if (!owner && !members.slice(0, limit - 1).some((a) => a.uid === uid))
+  if (!owner && !elevated && !members.slice(0, limit - 1).some((a) => a.uid === uid))
     return fail(
       "Staff access is paused. Ask your business owner to renew.",
       403,
     );
   const can = (a) => permissions[me].includes(a);
+  const profile = JSON.parse(f.profile);
   const invoice = (name, start, finish, rev) =>
     s(
       "INSERT OR IGNORE INTO bills(id,firm,name,contact,plan,amount,created,status,start,finish) SELECT ?,?,?,?,?,?,?,'Open',?,? WHERE EXISTS (SELECT 1 FROM firms WHERE id=? AND revision=? AND renew=1)",
       "INV-" + crypto.randomUUID().slice(0, 13).toUpperCase(),
       firm,
       f.name,
-      f.contact,
+      profile.billingEmail || f.contact,
       name,
       terms(name).price,
       t,
@@ -310,17 +314,17 @@ async function handle(req: Request) {
       month,
     )
   ).n;
-  if (!f.revision && f.renew)
+  if (!elevated && f.renew && (!f.revision || !(await one("SELECT 1 FROM bills WHERE firm=? LIMIT 1",firm))))
     await db.batch([
-      invoice(f.plan, f.created, f.until_ms, 0),
+      invoice(f.plan, f.created, f.until_ms, f.revision),
       s("UPDATE firms SET revision=1 WHERE id=? AND revision=0", firm),
     ]);
-  if (!f.revision) f.revision = 1;
+  if (!elevated && !f.revision) f.revision = 1;
   const open = await one(
     "SELECT * FROM bills WHERE firm=? AND status='Open'",
     firm,
   );
-  if (f.renew && t >= f.until_ms && !open) {
+  if (!elevated && f.renew && t >= f.until_ms && !open) {
     const end = next(t);
     await db.batch([
       s(
@@ -365,6 +369,25 @@ async function handle(req: Request) {
           ? lead || can("Dispatch") || me === "Customer Service"
           : lead;
   const opts = ops.map((o) => ({ ...o, detail: JSON.parse(o.detail) }));
+  if (action === "BinCard") {
+    if (locked || !can("Store")) return deny();
+    const { bin, label, storage, notes, revision } = body;
+    if (typeof bin !== "string" ||
+        !/^(?:WH[0-9]{3}-F[0-9]{2}\/)?R0[1-8]-B(0[1-9]|1[012])$/.test(bin) ||
+        (bin.includes("/") && !opts.some(o => o.kind === "Branch" && o.detail.code === bin.split("/")[0])) ||
+        typeof label !== "string" || label.length > 60 ||
+        typeof storage !== "string" || !storage.trim() || storage.length > 40 ||
+        typeof notes !== "string" || notes.length > 500 ||
+        !Number.isSafeInteger(revision) || revision < 0)
+      return fail("Check the bin and card fields.");
+    const fields = [label.trim(), storage.trim(), notes.trim()];
+    const writeCard = revision === 0
+      ? s("INSERT OR IGNORE INTO bin_cards VALUES(?,?,?,?,?,1)", firm, bin, ...fields)
+      : s("UPDATE bin_cards SET label=?,storage=?,notes=?,revision=revision+1 WHERE firm=? AND bin=? AND revision=?", ...fields, firm, bin, revision);
+    const result = await db.batch([writeCard,
+      s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1", firm, email, "Bin card saved · " + bin, t)]);
+    return result[0].meta.changes ? ok() : fail("Someone changed this bin. Close and reopen the card to review their update.");
+  }
   if (action === "Position") {
     if (!lead || locked) return deny();
     const { floor, positions, revision } = body;
@@ -612,10 +635,12 @@ async function handle(req: Request) {
       .filter((p) => me !== "Driver" || p.d.driver === email);
     const directory = admin
       ? await all(
-          "SELECT f.id,f.name,f.contact,f.kind,f.state,f.plan,f.until_ms,1+(SELECT count(*) FROM staff WHERE firm=f.id) seats,CASE WHEN f.id='main' THEN (SELECT count(*) FROM parcels) ELSE (SELECT count(*) FROM stock WHERE firm=f.id) END volume FROM firms f ORDER BY f.created DESC",
+          "SELECT f.id,f.name,f.contact,f.kind,f.state,f.plan,f.until_ms,f.revision,f.profile,q.price,q.seats quotedSeats,q.cap quotedCap,q.firm quoteRequested,(SELECT count(*) FROM stock WHERE firm=f.id AND created>=?) monthly,1+(SELECT count(*) FROM staff WHERE firm=f.id) seats,CASE WHEN f.id='main' THEN (SELECT count(*) FROM parcels) ELSE (SELECT count(*) FROM stock WHERE firm=f.id) END volume FROM firms f LEFT JOIN quotes q ON q.firm=f.id ORDER BY f.created DESC",month,
         )
       : [];
     return reply({
+      binCards: me === "Driver" ? [] : await all(
+        "SELECT bin,label,storage,notes,revision FROM bin_cards WHERE firm=?", firm),
       layouts: (
         await all(
           "SELECT floor,revision,positions FROM rack_positions WHERE firm=?",
@@ -624,7 +649,7 @@ async function handle(req: Request) {
       ).map((r) => ({ ...r, positions: JSON.parse(r.positions) })),
       tier,
       mapToken: (env as any).MAPBOX_PUBLIC_TOKEN,
-      directory,
+      directory: directory.map(row => ({...row,profile:JSON.parse(row.profile)})),
       kind: f.kind,
       ops: opts.filter((o) =>
         me !== "Driver"
@@ -647,6 +672,8 @@ async function handle(req: Request) {
       email,
       admin,
       contact: f.contact,
+      profile: owner ? profile : undefined,
+      accountRevision: owner ? f.revision : undefined,
       until: f.until_ms,
       renew: f.renew,
       members: can("Team")
@@ -738,16 +765,45 @@ async function handle(req: Request) {
       ? ok()
       : fail("Seat limit reached or staff changed.");
   }
-  if (action === "Request" && owner) {
-    await s(
-      "INSERT OR IGNORE INTO quotes(firm,name,contact) VALUES(?,?,?)",
-      firm,
-      f.name,
-      f.contact,
-    ).run();
+  if (action === "Request" && (owner || elevated)) {
+    await db.batch([
+      s("INSERT OR IGNORE INTO quotes(firm,name,contact) VALUES(?,?,?)", firm,f.name,profile.billingEmail || f.contact),
+      s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1",firm,email,"Enterprise quote requested",t),
+    ]);
     return ok();
   }
-  if (action === "Subscribe" && owner) {
+  if (action === "EditAccount" || action === "DeleteAccount") {
+    if ((!owner && !elevated) || (action === "DeleteAccount" && main)) return deny();
+    if (body.revision !== f.revision)
+      return fail("Account changed. Reopen this form to review the latest details.");
+    if (action === "EditAccount") {
+      const name = clean(body.name, 61);
+      const phone = clean(body.phone, 31);
+      const address = clean(body.address, 161);
+      const billingEmail = clean(body.billingEmail, 255).toLowerCase();
+      if (!name || name.length > 60 || phone.length > 30 || address.length > 160 ||
+          billingEmail.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(billingEmail))
+        return fail("Enter a valid account name and billing email. Check phone and address lengths.");
+      const result = await db.batch([
+        s("UPDATE firms SET name=?,profile=?,revision=revision+1 WHERE id=? AND owner=? AND revision=?",
+          name, JSON.stringify({phone,address,billingEmail}), firm, f.owner, f.revision),
+        s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1",firm,email,"Account details updated",t),
+        s("UPDATE quotes SET name=?,contact=? WHERE firm=? AND changes()=1", name,billingEmail,firm)
+      ]);
+      return result[0].meta.changes ? ok() : fail("Account changed. Reopen the form.");
+    }
+    if (body.confirmName !== f.name || body.acknowledged !== true)
+      return fail("Type the exact workspace name and confirm permanent deletion.");
+    const result = await db.batch([
+      s("DELETE FROM firms WHERE id=? AND owner=? AND name=? AND revision=? AND id!='main'",
+        firm, f.owner, f.name, f.revision),
+      s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1", firm,email,"Workspace deleted · "+f.name,t),
+      ...["staff","stock","operations","quotes","rack_positions","bin_cards"].map(table =>
+        s("DELETE FROM "+table+" WHERE firm=? AND NOT EXISTS (SELECT 1 FROM firms WHERE id=?)", firm,firm))
+    ]);
+    return result[0].meta.changes ? ok() : fail("Account changed. Reopen the form.");
+  }
+  if (action === "Subscribe" && (owner || elevated)) {
     if (
       !Object.hasOwn(plans, plan) ||
       !terms(plan)?.price ||
@@ -755,7 +811,9 @@ async function handle(req: Request) {
       used > terms(plan).cap
     )
       return fail("Check plan capacity or quote.");
-    if (plan === f.plan && f.renew) return fail("This plan is already active.");
+    if (body.revision !== undefined && body.revision !== f.revision)
+      return fail("Your subscription changed. Review your plan and try again.");
+    if (plan === f.plan && (elevated || f.renew)) return fail("This plan is already active.");
     if (locked && open) return fail("Settle the overdue invoice first.");
     if (plan === f.plan && !locked && !open) {
       await s(
@@ -778,7 +836,7 @@ async function handle(req: Request) {
         firm,
       ),
       invoice(plan, t, end, f.revision + 1),
-      log("Plan changed · " + plan),
+      s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1",firm,email,"Plan changed · " + plan,t),
     ]);
     return r[0].meta.changes ? ok() : fail("Please refresh.");
   }
@@ -796,7 +854,7 @@ async function handle(req: Request) {
     body.name.length <= 60
   ) {
     await db.batch([
-      s("UPDATE firms SET name=? WHERE id=?", body.name.trim(), firm),
+      s("UPDATE firms SET name=?,revision=revision+1 WHERE id=?", body.name.trim(), firm),
       log("Renamed to " + body.name),
     ]);
     return ok();

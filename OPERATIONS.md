@@ -18,3 +18,11 @@ Use Node 24 and npm ci, then run node tests/warehouse.mjs and node tests/render.
 Open Warehouse Map, choose the floor and press Edit Map. Drag a rack or focus it and use arrow keys. Save layout writes the positions for that floor and business. Undo and Reset affect the local draft. If a second editor saved changes, cancel and reopen to use the latest revision.
 
 Scan QR accepts camera frames, an uploaded QR image or a typed ID. Images are decoded on the device. Run node tests/labels.cjs to verify rotated labels. Live Tracking displays Mapbox driving paths on an OpenStreetMap basemap. Active device tracking requests a screen wake lock where supported and requires the tracking page to stay active.
+
+## Account administration
+
+Owners can edit their workspace profile and manage plans on the dashboard. Super Admin → Companies & individual agents → Manage opens the selected workspace. Use the owner email and workspace ID to disambiguate duplicate names. Changes to billing contact apply to future invoices. Editing does not transfer ownership.
+
+Plan switches start a new monthly term immediately. Existing open invoices are replaced and prior payments are not credited. Manual TZS confirmation remains in Billing Admin. Enterprise requires an issued quote. Suspended workspaces retain subscription terms and require explicit reactivation. Deletion requires the exact name and acknowledgment. It removes the workspace and operating data while keeping invoices and audit history. The main platform workspace cannot be suspended or deleted.
+
+Apply migrations through 0005_account_profile.sql in order. Run node tests/warehouse.mjs, node tests/render.cjs and node tests/labels.cjs against the isolated fixtures before release.

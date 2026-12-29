@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Building2,
   UserRoundCog,
+  Trash2, Pencil, ArrowUp, ArrowDown,
   CreditCard,
   ReceiptText,
   Warehouse,
@@ -251,12 +252,25 @@ function Workspace({ firm, session, load, portal }) {
     wait(true);
     error("");
     try {
-      await request(firm, { action, ...fields });
+      const target = action.startsWith("Admin") ? accountDraft.id : firm;
+      await request(target, { action, ...fields });
+      if (action.startsWith("Admin") || action === "State") {
+        detail(null);
+        await load(action === "AdminDeleteAccount" && target === firm ? "main" : firm);
+      }
+      if (action === "DeleteAccount") {
+        localStorage.removeItem("activeBusiness");
+        show("");
+        update(null);
+        await load();
+        return;
+      }
+      if (action === "Subscribe") filterPlans("All");
       await refresh();
       show("");
       tell("Saved successfully");
       setTimeout(() => tell(""), 2500);
-      if (action === "Rename") load(firm);
+      if (action === "Rename" || action === "EditAccount") await load(firm);
     } catch (e) {
       error(e.message);
     } finally {
@@ -282,6 +296,12 @@ function Workspace({ firm, session, load, portal }) {
     [existing, choose] = state(""),
     [msg, tell] = state(""),
     [labels, label] = state(true);
+  const [accountDraft, setAccountDraft] = state<any>(null);
+  const [planFilter, filterPlans] = state("All");
+  const [directorySearch, findAccount] = state("");
+  const [kindFilter, filterKind] = state("All");
+  const [stateFilter, filterState] = state("All");
+  const [cardDraft, setCardDraft] = state<any>(null);
   async function refresh() {
     try {
       let v = await request(firm);
@@ -508,6 +528,7 @@ function Workspace({ firm, session, load, portal }) {
   }
   const at = (s) => data.find((p) => p.spot === s),
     p = at(sel),
+    card = account?.binCards?.find((item) => item.bin === sel),
     unit = data.find((a) => a.id === focus),
     free = codes.filter((c) => !at(c) && available(c)),
     pending = data.filter((a) => a.status === "Awaiting putaway"),
@@ -523,6 +544,7 @@ function Workspace({ firm, session, load, portal }) {
       )
       .sort((a, b) => b.t - a.t);
   function route(i, f = "") {
+    filterPlans("All");
     error("");
     edit(null);
     go(i);
@@ -947,6 +969,39 @@ function Workspace({ firm, session, load, portal }) {
     "Live Tracking",
     "Agent Dashboard",
   ];
+  const planIndex = Object.keys(plans).indexOf(account.effective);
+  const editAccount = (mode) => {
+    setAccountDraft({kind:account.kind, name: account.name, revision:account.accountRevision,
+      billingEmail:account.contact,...account.profile});
+    open(mode);
+  };
+  function comparePlans(direction) {
+    route(10);
+    filterPlans(direction);
+  }
+  const accountBar = can("Billing") && (
+    <section className="accountBar">
+      <div className="accountSummary">
+        <span className="accountIcon">{agent ? <UserRoundCog/> : <Building2/>}</span>
+        <div><b>{account.name}</b>
+          <small>{account.effective} plan · {account.members.length+1}/{account.limit} users · {account.used}/{account.cap} shipments</small>
+        </div>
+      </div>
+      <div className="accountButtons">
+        <button onClick={()=>editAccount("Edit account")}><Pencil/>Edit account</button>
+        {planIndex < Object.keys(plans).length-1 && <button className="primary" onClick={()=>comparePlans("Upgrade")}><ArrowUp/>Upgrade</button>}
+        {planIndex > 0 && <button onClick={()=>comparePlans("Downgrade")}><ArrowDown/>Downgrade</button>}
+        {firm !== "main" && <button className="dangerLink" onClick={()=>editAccount("Delete account")}><Trash2/>Delete account</button>}
+      </div>
+    </section>
+  );
+  const accountRows = directory.filter(a=>
+    (kindFilter==="All" || a.kind===kindFilter) &&
+    (stateFilter==="All" || a.state===stateFilter) &&
+    [a.name,a.contact,a.plan,a.id].join(" ").toLowerCase().includes(directorySearch.trim().toLowerCase()));
+  const target = accountDraft?.id && ["Manage account","Edit account","Delete account","Upgrade","Downgrade","Suspend","Reactivate"].includes(modal) ? accountDraft : null;
+  const submitAccount = (action,fields) => manage((target ? "Admin" : "")+action,
+    {...fields, revision:accountDraft.revision});
   const title =
     page === 0
       ? agent
@@ -1400,33 +1455,13 @@ function Workspace({ firm, session, load, portal }) {
             </p>
           )}
           {err && !modal && <p className="notice">{err}</p>}
+          {[0,8,10].includes(page) && accountBar}
           {page === 8 && (
             <section className="pad manage">
               <button className="primary" onClick={portal}>
                 Customer dashboard & service requests
               </button>
               <Accounts {...{ firm, session, load }} />
-              {can("Billing") && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    manage("Rename", {
-                      name: new FormData(e.currentTarget).get("name"),
-                    });
-                  }}
-                >
-                  <label>
-                    Rename current business
-                    <input
-                      required
-                      maxLength={60}
-                      name="name"
-                      defaultValue={account.name}
-                    />
-                  </label>
-                  <button>Save name</button>
-                </form>
-              )}
             </section>
           )}
           {page === 9 && can("Team") && (
@@ -1575,17 +1610,25 @@ function Workspace({ firm, session, load, portal }) {
                 </button>
               </section>
               <section className="pad manage">
-                <h3>Available plans</h3>
+                <div className="plansHead">
+                  <h3>{planFilter==="All" ? "Available plans" : planFilter+" options"}</h3>
+                  {planFilter!=="All" && <button onClick={()=>filterPlans("All")}>Show all plans</button>}
+                </div>
                 <p>
                   Choose a plan for this workspace. Changes take effect
                   immediately. No payment is collected here.
                 </p>
                 <div className="plans">
                   {Object.entries(plans).map(([name, base], i) => {
+                    if ((planFilter==="Upgrade" && i<=planIndex) || (planFilter==="Downgrade" && i>=planIndex)) return null;
                     const custom = i === 4,
                       terms = custom ? account.quote : base,
                       current = account.effective === name,
                       quoted = !!terms?.price;
+                    const reason = current || !quoted ? "" :
+                      account.members.length+1 > terms.seats ? "Reduce users and invitations to "+terms.seats+" or fewer." :
+                      account.used > terms.cap ? "Monthly usage exceeds this plan. Try again next month." :
+                      account.locked && account.bills.some(b=>b.status==="Open") ? "Settle your overdue invoice first." : "";
                     return (
                       <div key={name} className={current ? "current" : ""}>
                         <h3>{name}</h3>
@@ -1611,9 +1654,10 @@ function Workspace({ firm, session, load, portal }) {
                             <li key={v}>{v}</li>
                           ))}
                         </ul>
+                        {reason && <small className="planReason">{reason}</small>}
                         <button
                           disabled={
-                            busy || current || (custom && !!terms && !quoted)
+                            busy || current || !!reason || (custom && !!terms && !quoted)
                           }
                           className={current ? "" : "primary"}
                           onClick={() => {
@@ -1627,7 +1671,7 @@ function Workspace({ firm, session, load, portal }) {
                                   " per month? A new full month starts today. Unpaid current invoices will be replaced. No credit for previous payments.",
                               )
                             )
-                              manage("Subscribe", { plan: name });
+                              manage("Subscribe", { plan: name, revision:account.accountRevision });
                           }}
                         >
                           {current
@@ -1639,7 +1683,7 @@ function Workspace({ firm, session, load, portal }) {
                               : (i >
                                 Object.keys(plans).indexOf(account.effective)
                                   ? "Upgrade to "
-                                  : "Switch to ") + name}
+                                  : "Downgrade to ") + name}
                         </button>
                       </div>
                     );
@@ -1716,6 +1760,16 @@ function Workspace({ firm, session, load, portal }) {
                   <h3>Companies & individual agents</h3>
                   <button onClick={() => route(11)}>Billing admin</button>
                 </div>
+                <div className="directoryTools">
+                  <input aria-label="Search accounts" type="search" placeholder="Search name, owner, plan or ID" value={directorySearch} onChange={e=>findAccount(e.target.value)}/>
+                  <select aria-label="Account type" value={kindFilter} onChange={e=>filterKind(e.target.value)}>
+                    <option value="All">All types</option><option>Company</option><option>Agent</option>
+                  </select>
+                  <select aria-label="Account status" value={stateFilter} onChange={e=>filterState(e.target.value)}>
+                    <option value="All">All statuses</option><option>Active</option><option>Suspended</option>
+                  </select>
+                  <small>{accountRows.length} of {directory.length} accounts</small>
+                </div>
                 <div className="scroll">
                   <table>
                     <thead>
@@ -1735,7 +1789,8 @@ function Workspace({ firm, session, load, portal }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {directory.map((a) => (
+                      {!accountRows.length && <tr><td colSpan={8}>No accounts match these filters.</td></tr>}
+                      {accountRows.map((a) => (
                         <tr key={a.id}>
                           <td>{a.name}</td>
                           <td>{a.kind}</td>
@@ -1743,7 +1798,7 @@ function Workspace({ firm, session, load, portal }) {
                           <td>{a.plan}</td>
                           <td>{a.seats}</td>
                           <td>{a.volume}</td>
-                          <td>{a.state}</td>
+                          <td><span className={a.state==="Active"?"green":"yellow"}>{a.state}</span></td>
                           <td>
                             <button
                               onClick={async () => {
@@ -1761,26 +1816,12 @@ function Workspace({ firm, session, load, portal }) {
                             >
                               View dashboard
                             </button>
-                            {a.id !== "main" && (
-                              <button
-                                onClick={() => {
-                                  if (
-                                    confirm("Change access for " + a.name + "?")
-                                  )
-                                    manage("State", {
-                                      id: a.id,
-                                      state:
-                                        a.state === "Active"
-                                          ? "Suspended"
-                                          : "Active",
-                                    });
-                                }}
-                              >
-                                {a.state === "Active"
-                                  ? "Suspend"
-                                  : "Reactivate"}
-                              </button>
-                            )}
+                            {a.id !== "main" ? (
+                              <button className="primary" aria-label={"Manage "+a.name} onClick={()=>{
+                                setAccountDraft({...a,billingEmail:a.contact,...a.profile});
+                                open("Manage account");
+                              }}>Manage</button>
+                            ) : <small> Platform account</small>}
                           </td>
                         </tr>
                       ))}
@@ -2328,6 +2369,8 @@ function Workspace({ firm, session, load, portal }) {
                               onClick={() => {
                                 select(c);
                                 expand(false);
+                                if (window.matchMedia("(max-width:960px)").matches)
+                                  requestAnimationFrame(() => document.querySelector(".binPanel")?.parentElement?.scrollIntoView({block:"center"}));
                               }}
                             >
                               {labels && short(c).slice(-2)}
@@ -2409,14 +2452,14 @@ function Workspace({ firm, session, load, portal }) {
               <div className="side">
                 <section>
                   <div className="bar">
-                    <h3>Package Details</h3>
+                    <h3>{p ? "Package Details" : "Storage Location"}</h3>
                     <span className={p ? "yellow" : "green"}>
                       {p ? "In Storage" : stateOf(sel)}
                     </span>
                   </div>
                   <div className="pad">
                     <div className="parcel">
-                      <div className="carton">
+                      <div className={p ? "carton" : "binQR"}>
                         <QRCodeSVG
                           value={p?.id || location(sel)}
                           marginSize={2}
@@ -2447,7 +2490,7 @@ function Workspace({ firm, session, load, portal }) {
                             </div>
                             <div>
                               <dt>Storage type</dt>
-                              <dd>Standard</dd>
+                              <dd>{card?.storage || "Standard"}</dd>
                             </div>
                             <div>
                               <dt>Capacity</dt>
@@ -2494,53 +2537,45 @@ function Workspace({ firm, session, load, portal }) {
                     <h3>Rack {selectedRack} - Shelf View</h3>
                     <span className="blue">Aisle A | Zone A</span>
                   </div>
-                  <div className="shelf">
-                    <div>
-                      {[3, 2, 1].map((lvl, i) => (
-                        <div key={lvl} className="level">
-                          <b>
-                            L0{lvl}
-                            <small>{["Top", "Middle", "Bottom"][i]}</small>
-                          </b>
-                          {codes
-                            .slice(
-                              rackIndex * 12 + 4 * i,
-                              rackIndex * 12 + 4 * i + 4,
-                            )
-                            .map((c, j) => (
-                              <button
-                                key={c}
-                                className={
-                                  (sel === c ? "chosen " : "") +
-                                  (at(c) ? "used" : available(c) ? "" : "off")
-                                }
-                                onClick={() => select(c)}
-                              >
-                                B0{j + 1}
-                              </button>
-                            ))}
+                  <div className="binPanel">
+                    <div className="rackFace" role="group" aria-label={"Shelf bins for " + selectedRack}>
+                      {[3,2,1].map((lvl,i) => (
+                        <div key={lvl} className="rackRow">
+                          <strong className={location(sel).includes("-L0"+lvl+"-") ? "activeFloor" : ""}>
+                            L0{lvl}<small>{["Top","Middle","Bottom"][i]}</small>
+                          </strong>
+                          <div className="rail">
+                            {codes.slice(rackIndex*12+i*4,rackIndex*12+i*4+4).map((c,j) => {
+                              const item=at(c);
+                              const description=location(c)+" · "+(item?.id || stateOf(c));
+                              return <button key={c} title={description} aria-label={"Bin "+description}
+                                aria-pressed={sel===c} onClick={()=>select(c)}
+                                className={item ? "hasBox" : available(c) ? "vacant" : "closedBin"}>
+                                <span>B0{j+1}</span>
+                              </button>;
+                            })}
+                          </div>
                         </div>
                       ))}
                     </div>
-                    <div>
-                      <h3>Bin Details</h3>
-                      <small>{location(sel)}</small>
-                      <p>{at(sel) ? "Occupied" : stateOf(sel)} · Standard</p>
-                      <small>Current load</small>
-                      <p>
-                        {p?.weight || 0} kg · {p ? 1 : 0}/1 package
-                      </p>
-                      <button
-                        onClick={() => {
-                          if (p) open("Package details", p);
-                          else {
-                            change("");
-                            document.querySelector(".list")?.scrollIntoView();
-                          }
-                        }}
-                      >
-                        View packages
-                      </button>
+                    <div className="binInfo" aria-live="polite">
+                      <div className="binTitle"><h3>Bin Details</h3>
+                        <span className={p ? "yellow" : available(sel) ? "green" : "closedTag"}>{p ? "Occupied" : stateOf(sel)}</span>
+                      </div>
+                      <b className="binAddress">{location(sel)}</b>
+                      {card?.label && <strong>{card.label}</strong>}
+                      <div className="binLine">Storage type <b>{card?.storage || "Standard"}</b></div>
+                      <div className="binLine">Current load <b>{p?.weight || 0} kg · {p ? 1 : 0}/1</b></div>
+                      {card?.notes && <p className="binNotes">{card.notes}</p>}
+                      {p ? <button className="boxLink" onClick={()=>open("Package details",p)}>
+                        <b>{p.id}</b> · {p.customer}<br/>{p.product} · View package
+                      </button> : available(sel) && can("Store") ?
+                        <button className="primary" onClick={()=>open("Assign package")}>+ Assign package</button>
+                        : <small>{available(sel) ? "Empty bin" : "Unavailable for storage"}</small>}
+                      {can("Store") && <button onClick={()=>{
+                        setCardDraft(card || {bin:sel,label:"",storage:"Standard",notes:"",revision:0});
+                        open("Bin information");
+                      }}>{card ? "Edit bin info" : "Add bin info"}</button>}
                     </div>
                   </div>
                 </section>
@@ -2732,7 +2767,7 @@ function Workspace({ firm, session, load, portal }) {
             <div className="bar">
               <h3>
                 {modal}
-                {modal === "Assign package" ? " · " + sel : ""}
+                {modal === "Assign package" ? " · " + location(destination || sel) : ""}
               </h3>
               <button disabled={busy} onClick={() => show("")}>
                 <X />
@@ -2740,7 +2775,87 @@ function Workspace({ firm, session, load, portal }) {
             </div>
             <div className="pad">
               {" "}
-              {modal === "Scan QR" ? (
+              {target && account.admin && (
+                <div className="adminTarget">
+                  <b>{target.name}</b><span>{target.kind} · {target.state} · {target.plan}</span>
+                  <small>{target.contact} · ID {target.id}</small>
+                </div>
+              )}
+              {modal === "Manage account" && target && account.admin ? (
+                <div className="adminControls">
+                  <p>{target.seats} users including invitations · {target.monthly} shipments this month</p>
+                  <button onClick={()=>open("Edit account")}><Pencil/> Edit account</button>
+                  {target.plan!=="Enterprise" && <button className="primary" onClick={()=>open("Upgrade")}><ArrowUp/> Upgrade</button>}
+                  {target.plan!=="Agent" && <button onClick={()=>open("Downgrade")}><ArrowDown/> Downgrade</button>}
+                  <button onClick={()=>open(target.state==="Active"?"Suspend":"Reactivate")}>{target.state==="Active"?"Suspend":"Reactivate"}</button>
+                  <button className="dangerLink" onClick={()=>open("Delete account")}><Trash2/> Delete account</button>
+                </div>
+              ) : target && account.admin && ["Suspend","Reactivate"].includes(modal) ? (
+                <div className="accountForm">
+                  <p>{modal==="Suspend" ? "Owners and staff will lose workspace access. Records and subscription terms stay in place." : "Restore workspace access for the owner and authorized staff. Existing subscription limits apply."}</p>
+                  {err && <p role="alert">{err}</p>}
+                  <div className="accountButtons">
+                    <button disabled={busy} onClick={()=>open("Manage account")}>Back</button>
+                    <button disabled={busy} className="primary" onClick={()=>manage("State",{id:target.id,revision:target.revision,state:modal==="Suspend"?"Suspended":"Active"})}>{modal} account</button>
+                  </div>
+                </div>
+              ) : target && account.admin && ["Upgrade","Downgrade"].includes(modal) ? (
+                <div className="adminControls">
+                  <p>{target.seats} users · {target.monthly} shipments this month. Changing plans starts a full month today and replaces the open invoice. Prior payments are not credited. Payment is manual.</p>
+                  {Object.entries(plans).map(([name,base],index)=>{
+                    const current=Object.keys(plans).indexOf(target.plan);
+                    if(modal==="Upgrade" ? index<=current : index>=current) return null;
+                    const terms=name==="Enterprise" ? {price:target.price,cap:target.quotedCap,seats:target.quotedSeats}:base;
+                    if(!terms.price) return <button key={name} disabled={busy||!!target.quoteRequested} onClick={()=>submitAccount("Request",{})}>{target.quoteRequested?"Enterprise quote pending in Billing Admin":"Request Enterprise quote"}</button>;
+                    const reason=target.seats>terms.seats?"Too many users or invitations":target.monthly>terms.cap?"Monthly shipment limit exceeded":"";
+                    return <button key={name} className="planOption" disabled={busy||!!reason} onClick={()=>{
+                      if(confirm(modal+" "+target.name+" ("+target.contact+") to "+name+" for "+money(terms.price)+" per month starting today?")) submitAccount("Subscribe",{plan:name});
+                    }}>
+                      <b>{name} · {money(terms.price)}/month</b>
+                      <small>{terms.seats} users · {terms.cap} shipments/month</small>
+                      {reason && <small className="planReason">{reason}</small>}
+                    </button>;
+                  })}
+                  {err && <p role="alert">{err}</p>}
+                  <button disabled={busy} onClick={()=>open("Manage account")}>Back</button>
+                </div>
+              ) : modal === "Edit account" && accountDraft ? (
+                <form className="accountForm" onSubmit={(e)=>submitAccount("EditAccount",readForm(e))}>
+                  <label>{accountDraft.kind==="Agent" ? "Agent name" : "Company name"}<input name="name" required autoFocus maxLength={60} defaultValue={accountDraft.name}/></label>
+                  <label>Billing email<input type="email" name="billingEmail" required maxLength={254} defaultValue={accountDraft.billingEmail}/></label>
+                  <label>Phone number<input type="tel" name="phone" maxLength={30} defaultValue={accountDraft.phone} placeholder="+255"/></label>
+                  <label>Address<input name="address" maxLength={160} defaultValue={accountDraft.address}/></label>
+                  <small>Changes apply to future invoices. The owner and sign-in email stay the same.</small>
+                  {err && <p role="alert">{err}</p>}
+                  <div className="accountButtons"><button type="button" disabled={busy} onClick={()=>show("")}>Cancel</button><button className="primary" disabled={busy}>Save changes</button></div>
+                </form>
+              ) : modal === "Delete account" && accountDraft ? (
+                <form className="accountForm" onSubmit={(e)=>{
+                  const values=readForm(e);
+                  submitAccount("DeleteAccount",{confirmName:values.confirmName,acknowledged:values.acknowledged==="on"});
+                }}>
+                  <h3>{accountDraft.name}</h3>
+                  <p>This permanently deletes this {accountDraft.kind==="Agent" ? "agent" : "company"} workspace, including {target?.volume ?? data.length} shipments, all staff access, warehouse layouts, bin cards and service requests. Renewal stops immediately.</p>
+                  <p>Invoices and audit history are retained. Outstanding payments remain due. Other workspaces and your sign-in are unaffected.</p>
+                  <label>Type <strong>{accountDraft.name}</strong> to confirm<input autoComplete="off" required name="confirmName"/></label>
+                  <label className="acknowledge"><input type="checkbox" required name="acknowledged"/>I understand this cannot be undone.</label>
+                  {err && <p role="alert">{err}</p>}
+                  <div className="accountButtons"><button type="button" disabled={busy} onClick={()=>show("")}>Cancel</button><button className="deleteForever" disabled={busy}>Permanently delete account</button></div>
+                </form>
+              ) : modal === "Bin information" && cardDraft ? (
+                <form className="binForm" onSubmit={e=>{
+                  e.preventDefault();
+                  manage("BinCard",{...Object.fromEntries(new FormData(e.currentTarget)),bin:cardDraft.bin,revision:cardDraft.revision});
+                }}>
+                  <b>{location(cardDraft.bin)}</b>
+                  <label>Bin label<input autoFocus name="label" maxLength={60} defaultValue={cardDraft.label} placeholder="e.g. Small electronics"/></label>
+                  <label>Storage type<input name="storage" required maxLength={40} defaultValue={cardDraft.storage}/></label>
+                  <label>Handling notes<textarea name="notes" rows={4} maxLength={500} defaultValue={cardDraft.notes} placeholder="Instructions for warehouse staff"/></label>
+                  <small>These details stay with the bin when a package moves.</small>
+                  {err && <p role="alert">{err}</p>}
+                  <button className="primary" disabled={busy}>{busy ? "Saving…" : "Save bin info"}</button>
+                </form>
+              ) : modal === "Scan QR" ? (
                 <Scanner
                   found={(v) => {
                     let a = data.find((s) => s.id === v);
