@@ -151,35 +151,106 @@ async function handle(req: Request) {
       ),
     });
   }
-  if(action==="Road"){
-    const token=(env as any).MAPBOX_PUBLIC_TOKEN;
+  if(["Road","ShipmentMap","CheckMaps"].includes(action)){
+    const demo=action==="CheckMaps";
+    if(demo&&!admin)return deny();
+    const token=(env as any).GOOGLE_MAPS_API_KEY;
     if(!token)return fail("Routing unavailable.");
-    const workspace=await one("SELECT owner,state FROM firms WHERE id=?",firm);
-    if(workspace?.state!=="Active")return deny();
-    const shipment=firm==="main"?await one("SELECT detail FROM parcels WHERE id=?",id):await one("SELECT detail FROM stock WHERE firm=? AND id=?",firm,id);
-    if(!shipment)return deny();
-    const d=JSON.parse(shipment.detail);
-    if(selectedRole && d.client!==email && (!hasPage(selectedRole,27) || (selectedRole==="Driver" && d.driver!==email)))return deny();
-    if(workspace.owner!==uid && d.client!==email){
-      const seats=await one("SELECT f.plan,q.seats FROM firms f LEFT JOIN quotes q ON f.id=q.firm WHERE f.id=?",firm);
-      const member=await one("SELECT role FROM (SELECT role,uid FROM staff WHERE firm=? ORDER BY rowid LIMIT ?) WHERE uid=?",firm,(seats.plan==="Enterprise"?seats.seats:plans[seats.plan].seats)-1,uid);
-      if(!member || !hasPage(member.role,27) || (member.role==="Driver" && d.driver!==email))return deny();
+    const checks=[
+      ["-6.8165,39.2894","-6.7734,39.2459"],
+      ["51.5034,-0.1276","51.5154,-0.1419"],
+      ["40.7580,-73.9855","40.7484,-73.9857"],
+      ["35.6812,139.7671","35.6586,139.7454"],
+      ["-33.8688,151.2093","-33.8915,151.2767"],
+      ["-23.5614,-46.6559","-23.5505,-46.6333"]
+    ];
+    const [from,to]=checks[Number.isInteger(body.city)?body.city:0]||checks[0];
+    let d:any={from,to};
+    function diagnosis(message:string){
+      if(/billing/i.test(message))return "Check billing";
+      if(/referr?er/i.test(message))return "Website restriction on server key";
+      if(/IP address|IP restriction/i.test(message))return "Server IP not authorized";
+      if(/not been used|disabled|not activated|enable the API/i.test(message))return "API disabled";
+      if(/invalid|expired/i.test(message))return "Check key";
+      if(/quota/i.test(message))return "Check quota";
+      if(/not authorized|not allowed|blocked/i.test(message))return "Check API permissions";
+      return "Check project access";
     }
-    const locate=async v=>{
-      if(!v)return null;
-      if(/^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/.test(v)){
-        const [lat,lng]=v.split(",").map(Number);
-        if(Math.abs(lat)<=90&&Math.abs(lng)<=180)return [lng,lat];
+    if(!demo){
+      const workspace=await one("SELECT owner,state FROM firms WHERE id=?",firm);
+      if(workspace?.state!=="Active")return deny();
+      const shipment=firm==="main"?await one("SELECT detail FROM parcels WHERE id=?",id):await one("SELECT detail FROM stock WHERE firm=? AND id=?",firm,id);
+      if(!shipment)return deny();
+      d=JSON.parse(shipment.detail);
+      if(selectedRole && d.client!==email && (!hasPage(selectedRole,27) || (selectedRole==="Driver" && d.driver!==email)))return deny();
+      if(workspace.owner!==uid && d.client!==email){
+        const seats=await one("SELECT f.plan,q.seats FROM firms f LEFT JOIN quotes q ON q.firm=f.id WHERE f.id=?",firm);
+        const member=await one("SELECT role FROM (SELECT role,uid FROM staff WHERE firm=? ORDER BY rowid LIMIT ?) WHERE uid=?",firm,(seats.plan==="Enterprise"?seats.seats:plans[seats.plan].seats)-1,uid);
+        if(!member || !hasPage(member.role,27) || (member.role==="Driver" && d.driver!==email))return deny();
       }
-      const res=await fetch("https://api.mapbox.com/geocoding/v5/mapbox.places/"+encodeURIComponent(v)+".json?limit=1&access_token="+encodeURIComponent(token));
-      return res.ok?(await res.json()).features?.[0]?.center:null;
+    }
+    const point=(value:string)=>{
+      const match=value.trim().match(/^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)$/);
+      if(!match)return {address:value};
+      const latitude=Number(match[1]),longitude=Number(match[2]);
+      if(Math.abs(latitude)>90||Math.abs(longitude)>180)return null;
+      return {location:{latLng:{latitude,longitude}}};
     };
-    const [a,b]=await Promise.all([d.gps?[d.gps.lng,d.gps.lat]:locate(d.from),locate(d.to)]);
-    if(!a||!b)return fail("Route endpoints unavailable.");
-    const res=await fetch("https://api.mapbox.com/directions/v5/mapbox/driving/"+a.join(",")+";"+b.join(",")+"?overview=full&geometries=geojson&access_token="+encodeURIComponent(token));
-    const route=res.ok?(await res.json()).routes?.[0]:null;
-    if(!route)return fail("Road route unavailable.");
-    return reply({a,b,route:{geometry:route.geometry,distance:route.distance,duration:route.duration}});
+    const start=d.gps?d.gps.lat+","+d.gps.lng:d.from;
+    const end=d.to;
+    if(!start&&!end)return fail("Add a pickup or delivery address.");
+    const origin=start&&point(start),destination=end&&point(end);
+    if((start&&!origin)||(end&&!destination))return fail("Check the coordinates.");
+    let route=null,roadStatus="No route",mapStatus="Unavailable",encoded="";
+    if(origin&&destination){
+      try{
+        const response=await fetch("https://routes.googleapis.com/directions/v2:computeRoutes",{
+          method:"POST",
+          headers:{"Content-Type":"application/json","X-Goog-Api-Key":token,"X-Goog-FieldMask":"routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline"},
+          body:JSON.stringify({origin,destination,travelMode:"DRIVE",routingPreference:"TRAFFIC_UNAWARE",polylineQuality:"OVERVIEW"}),
+          signal:AbortSignal.timeout(10000)
+        });
+        const value=await response.json() as any;
+        const r=value.routes?.[0];
+        if(response.ok&&r?.polyline?.encodedPolyline){
+          encoded=r.polyline.encodedPolyline;
+          route={distance:r.distanceMeters,duration:Math.round(parseFloat(r.duration))};
+          roadStatus="Ready";
+        }else if(!response.ok){
+          const reason=value.error?.details?.[0]?.reason;
+          roadStatus="HTTP "+response.status+" · "+diagnosis(value.error?.message||"")+(/^[A-Z_]{2,70}$/.test(reason||"")?" · "+reason:"");
+        }
+      }catch{roadStatus="Connection failed"}
+    }
+    if(action==="Road")return route?reply({route}):fail("Road route unavailable.");
+    const size=body.large?"620x600":"560x340";
+    const params=new URLSearchParams({size,scale:"2",maptype:"roadmap",format:"jpg",key:token});
+    const cleanAddress=v=>v.replaceAll("|"," ").trim();
+    if(start)params.append("markers","color:0x17243d|label:"+(d.gps?"V":"A")+"|"+cleanAddress(start));
+    if(end)params.append("markers","color:0x059855|label:B|"+cleanAddress(end));
+    if(encoded && encoded.length<9900)params.set("path","weight:5|color:0x1769c9ff|enc:"+encoded);
+    if(Number.isInteger(body.zoom)&&body.zoom>0&&body.zoom<=20){
+      params.set("center",cleanAddress(body.focus==="end"&&end?end:start||end));
+      params.set("zoom",String(body.zoom));
+    }
+    let image="";
+    try{
+      const res=await fetch("https://maps.googleapis.com/maps/api/staticmap?"+params.toString(),{signal:AbortSignal.timeout(10000)});
+      if(res.ok&&res.headers.get("content-type")?.startsWith("image/")){
+        mapStatus="Ready";
+        if(!demo||route){
+          const bytes=new Uint8Array(await res.arrayBuffer());
+          let str="";
+          for(let i=0;i<bytes.length;i+=8192)str+=String.fromCharCode(...bytes.subarray(i,i+8192));
+          image="data:image/jpeg;base64,"+btoa(str);
+        }
+      }else{
+        const why=await res.text();
+        mapStatus="HTTP "+res.status+" · "+diagnosis(why);
+      }
+    }catch{mapStatus="Connection failed"}
+    if(demo)return reply({roadStatus,mapStatus,route,image,from,to});
+    return reply({image,route,position:d.gps||null});
   }
   // A business is visible as a provider only to its members and linked customers.
   const linkedProviders = `SELECT f.id,f.name FROM firms f WHERE f.state='Active' AND (
@@ -773,7 +844,7 @@ async function handle(req: Request) {
         )
       ).map((r) => ({ ...r, positions: JSON.parse(r.positions) })),
       tier,
-      routing: admin ? !!(env as any).MAPBOX_PUBLIC_TOKEN : undefined,
+      routing: admin ? !!(env as any).GOOGLE_MAPS_API_KEY : undefined,
       logo:f.logo, canPaper, canScan:canScan || me==="Driver",
       directory: directory.map(row => ({...row,profile:JSON.parse(row.profile)})),
       kind: f.kind,

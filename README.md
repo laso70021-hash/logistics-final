@@ -1,6 +1,6 @@
 # Swahivo Warehouse
 
-Download and extract Swahivo-Warehouse-v13.zip for the complete project tree. The readable source files here also use double underscores as directory separators. Run node setup.mjs once in a fresh clone to restore the runtime source tree from those files. Use the archive for the full optional UI component library.
+Version 15 includes Google Maps shipment tracking. Clone the repository and run node setup.mjs. The v13 archive is historical. The readable source files here also use double underscores as directory separators. Run node setup.mjs once in a fresh clone to restore the runtime source tree from those files. Use the archive for the full optional UI component library.
 
 # Swahivo Warehouse
 
@@ -8,7 +8,7 @@ The warehouse opens with 96 interactive locations per floor. Use Assign package 
 
 ## Configuration
 
-Use a trusted authenticated Sites gateway with a Cloudflare D1 binding named DB. Apply the ordered SQL migrations under drizzle once. Set WAREHOUSE_OWNER to the lowercase bootstrap account email and MAPBOX_PUBLIC_TOKEN to a domain-restricted public Mapbox token. No credentials or production database are included. Existing gateway identity comes from trusted oai-authenticated-user-id and oai-authenticated-user-email headers. Never expose this server directly with client-controlled identity headers. Hosting manifest identity must match your own deployment.
+Use a trusted authenticated Sites gateway with a Cloudflare D1 binding named DB. Apply the ordered SQL migrations under drizzle once. Set WAREHOUSE_OWNER to the lowercase bootstrap account email and GOOGLE_MAPS_API_KEY to a server secret restricted to Routes API and Maps Static API. No credentials or production database are included. Existing gateway identity comes from trusted oai-authenticated-user-id and oai-authenticated-user-email headers. Never expose this server directly with client-controlled identity headers. Hosting manifest identity must match your own deployment.
 
 The site access list is independent of business membership. Add staff under Users & Permissions. New staff register with that email and existing users accept through Businesses. Customers sign in with their authorized package email. Customer access is free. Owner and manager permissions cover the business. Branch Manager is an operational role with visibility across the business. Drivers see assigned shipments only. Platform support inspections are logged.
 
@@ -21,7 +21,7 @@ Use Node 24 and npm ci, then run node tests/warehouse.mjs and node tests/render.
 ## Version 4
 Open Warehouse Map, choose the floor and press Edit Map. Drag a rack or focus it and use arrow keys. Save layout writes the positions for that floor and business. Undo and Reset affect the local draft. If a second editor saved changes, cancel and reopen to use the latest revision.
 
-Scan QR accepts camera frames, an uploaded QR image or a typed ID. Images are decoded on the device. Run node tests/labels.cjs to verify rotated labels. Live Tracking displays Mapbox driving paths on an OpenStreetMap basemap. Active device tracking requests a screen wake lock where supported and requires the tracking page to stay active.
+Scan QR accepts camera frames, an uploaded QR image or a typed ID. Images are decoded on the device. Run node tests/labels.cjs to verify rotated labels. Live Tracking displays Google road routes and ETAs when authorized. Use Settings → Test Google Maps as Super Admin to check six cities. Active device tracking requests a screen wake lock where supported and requires the tracking page to stay active.
 
 ## Account administration
 
@@ -39,7 +39,7 @@ Select Document Center to start with a template, load a shipment or enter a reci
 
 Owners, managers, company admins and accountants can issue financial documents. Warehouse and dispatch roles can issue permitted cargo forms. Warehouse staff can scan a package and record checks independently of stock movements. Drivers are limited to assigned packages. Scanning an unknown valid package ID opens receiving for authorized staff. The user must submit before anything is created. Private check notes stay out of customer tracking.
 
-Road routing uses the server environment variable MAPBOX_PUBLIC_TOKEN. Routing requests are limited to shipments accessible to the signed-in user. Keep required map attribution visible.
+Road routing uses the server environment variable GOOGLE_MAPS_API_KEY. Routing requests are limited to shipments accessible to the signed-in user. Keep required map attribution visible.
 
 ## Document output and branding
 
@@ -64,3 +64,4 @@ Open /?login=1 for the local sign-in form. Hosting must allow anonymous page vis
 Registration and recovery require a one-time code. Super Admin → Sign-in requests shows pending requests for 24 hours. Independently verify control of the requested mailbox before issuing any code. Deliver it privately to the verified address. Replacement invalidates the old code. Codes expire after 15 minutes. For automatic email delivery configure RESEND_API_KEY as a secret and AUTH_FROM_EMAIL as a verified sender, then redeploy. These settings are optional. Without them use the manual process. Staff must use their invitation email. A new Company or Agent starts the existing invoiced plan on activation. Use the existing account email to preserve memberships.
 
 Run node tests/access.mjs to test the Worker and database locally. Run node tests/warehouse.mjs for the account, email transport simulation, dashboard and isolation checks.
+

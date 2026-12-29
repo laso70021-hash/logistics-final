@@ -134,7 +134,7 @@ export function totals(d) {
 
 // Each list is ordered by the work this role does first.
 export const workspaces = {
-  "Super Admin": ["Manage businesses, subscription payments and platform access.",[12,11,9,1,2,28,0,8,10,23]],
+  "Super Admin": ["Manage businesses, subscription payments and platform access.",[12,11,9,1,2,27,28,0,8,10,23]],
   Owner: ["Manage your business, staff and subscription.",[2,13,14,1,20,3,4,21,6,15,5,16,17,27,26,28,25,18,7,19,9,8,10,24,23]],
   "Company Admin": ["Manage staff, branches and customer accounts.",[9,19,5,2,28,18,25,7,1,20,3,4,21,6,15,13,14,16,17,27,26,24]],
   Manager: ["Coordinate shipments, staffing and daily performance.",[2,13,14,27,9,1,20,3,4,21,6,15,5,16,17,26,28,25,18,7,19,24]],

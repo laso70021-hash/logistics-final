@@ -112,11 +112,21 @@ await post('Allocate',{vehicle:(await read()).ops.find(x=>x.kind==='Vehicle').id
 await move('Dispatch')
 await call('driver',opsFirm,{action:'GPS',id:'A',lat:-6,lng:37})
 assert.equal((await call('buyer')).mine[0].detail.gps.lat,-6)
+for(const [lat,lng] of [[51.5034,-0.1276],[40.758,-73.9855],[35.6812,139.7671],[-33.8688,151.2093],[-23.5614,-46.6559],[0,0]]){
+  await call('driver',opsFirm,{action:'GPS',id:'A',lat,lng})
+  const position=(await call('buyer')).mine[0].detail.gps
+  assert.equal(position.lat,lat)
+  assert.equal(position.lng,lng)
+}
+await call('driver',opsFirm,{action:'GPS',id:'A',lat:91,lng:1},409)
+await call('outsider',opsFirm,{action:'GPS',id:'A',lat:1,lng:1},403)
 assert.equal((await call('outsider')).mine.length,0)
 await call('buyer',opsFirm,{action:'Service',type:'Storage',notes:'Test'})
 await post('Resolve',{status:'Approved',id:(await read()).ops.find(o=>o.kind==='Storage').id})
 await call('driver',opsFirm,{action:'Deliver',id:'A',proof:'Received by test user'})
 assert.equal((await parcel()).status,'Delivered')
+assert.equal((await call('buyer')).mine[0].detail.gps,undefined)
+await call('driver',opsFirm,{action:'GPS',id:'A',lat:1,lng:1},403)
 await post('Charge',{id:'A',amount:'10000'})
 await post('Settle',{id:'A',reference:'TEST-001'})
 assert.equal((await call('buyer')).mine[0].detail.paid,true)
@@ -244,7 +254,7 @@ const catalog=await import('data:text/javascript,'+encodeURIComponent(stripTypeS
 assert.equal(catalog.totals(doc).total,118500)
 const logos=new Map()
 env.BUCKET={put:(k,v)=>logos.set(k,v),get:k=>logos.has(k)?{body:logos.get(k),arrayBuffer:async()=>logos.get(k).buffer}:null,delete:k=>logos.delete(k)}
-env.MAPBOX_PUBLIC_TOKEN='test-only-routing-value'
+env.GOOGLE_MAPS_API_KEY='test-only-routing-value'
 await issue('Logo',{image:'invalid'},409)
 const png=(await (await import('sharp')).default({create:{width:45,height:30,channels:3,background:'blue'}}).png().toBuffer()).toString('base64')
 await issue('Logo',{image:png,previewOnly:true})
@@ -290,11 +300,32 @@ assert((await issue('DocumentList')).length>20)
 await issue('Logo',{image:''})
 assert.equal(logos.size,0)
 const origFetch=globalThis.fetch
-globalThis.fetch=async()=>Response.json({routes:[{geometry:{coordinates:[[39,-6],[38,-4]]},distance:4000,duration:600,token:'private'}]})
+globalThis.fetch=async()=>Response.json({routes:[{polyline:{encodedPolyline:"mock"},distanceMeters:4000,duration:"600s",token:'private'}]})
 const road=await issue('Road',{id:'A'})
 assert.equal(road.route.distance,4000)
 assert(!JSON.stringify(road).includes('private'))
 await call('readonly2',tenant,{action:'Road',id:'A'},403)
+const mockRoutes=globalThis.fetch
+globalThis.fetch=async(url,options)=>url.includes("staticmap")?new Response(new Uint8Array([1,2,3]),{headers:{"Content-Type":"image/jpeg"}}):mockRoutes(url,options)
+const mapped=await issue("ShipmentMap",{id:"A"})
+assert.equal(mapped.image,"data:image/jpeg;base64,AQID")
+assert.equal(mapped.route.duration,600)
+assert(!JSON.stringify(mapped).includes("test-only-routing-value"))
+await call("readonly2",tenant,{action:"ShipmentMap",id:"A"},403)
+await issue("CheckMaps",{},403)
+for(let city=0;city<6;city++){
+ const test=await call('a','main',{action:'CheckMaps',city})
+ assert.equal(test.roadStatus,'Ready')
+ assert.equal(test.route.duration,600)
+}
+globalThis.fetch=async(url,options)=>url.includes('staticmap')?new Response('not authorized',{status:403}):mockRoutes(url,options)
+const partialMap=await issue('ShipmentMap',{id:'A'})
+assert.equal(partialMap.route.duration,600)
+assert.equal(partialMap.image,'')
+globalThis.fetch=async()=>Response.json({error:{message:'IP address not allowed',details:[{reason:'ACCESS_DENIED'}]}},{status:403})
+const denied=await call('a','main',{action:'CheckMaps'})
+assert.match(denied.roadStatus,/Server IP not authorized/)
+assert.equal(denied.route,null)
 globalThis.fetch=origFetch
 console.log(n,'total requests including documents, plan limits, scan log, routing and branding')
 for(const r of ['Owner','Manager','Viewer','Driver','Warehouse Manager','Branch Manager','Dispatcher','Company Admin','Customer Service','Warehouse Operator','Operator','Accountant']){

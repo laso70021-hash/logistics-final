@@ -2071,3 +2071,87 @@ footer span:nth-child(5):before {
 .accessPanel [role=alert],.authQueue [role=alert]{color:#ab2737}
 .authQueue{margin-bottom:14px;overflow-wrap:anywhere}
 .authQueue code{display:block;margin-bottom:8px;font-size:16px;user-select:all}
+
+.deliveryBoard{--ink:#552084;background:white;border:1px solid var(--line);border-radius:14px;display:grid;grid-template-columns:minmax(310px,33%) minmax(0,1fr);height:calc(100dvh - 112px);min-height:560px;color:#21192f}
+.dispatchList,.tripCard,.tripEnds span,.dispatchMap .globalMap,.globalMap.fullscreen,.tripInfo,.mapBlank{display:flex;flex-direction:column;min-height:0;min-width:0}
+.dispatchList{padding:20px 14px 0;gap:13px}
+.dispatchList h2{font-size:19px;margin:0 4px}
+.tripTabs,.tripTop,.tripTop b,.tripTop span,.tripCustomer,.tripPath,.tripSearch,.mapReadout,.mapLinks{display:flex;align-items:center;gap:7px}
+.tripTabs{border-bottom:1px solid var(--line);gap:0}
+.tripTabs button{flex:1;border:0;border-radius:0;border-bottom:3px solid transparent;padding:11px 3px;background:transparent;gap:4px;font-size:12px}
+.tripTabs button[aria-pressed=true]{border-color:var(--ink);font-weight:bold;color:var(--ink)}
+.tripTabs small{background:#f5ebff;color:var(--ink);padding:2px 5px;border-radius:10px}
+.tripSearch{position:relative;margin:0}
+.tripSearch svg{position:absolute;left:10px;color:#767987}
+.tripSearch input{width:100%;padding-left:34px;font-size:12px}
+.tripScroll{overflow:auto;padding:2px 5px 10px 2px;scrollbar-width:thin}
+.tripCard{width:100%;align-items:stretch;gap:20px;text-align:left;margin-bottom:11px;padding:15px;border-radius:10px;white-space:normal;overflow-wrap:anywhere}
+.tripCard:hover{background:#faf8ff}
+.tripCard[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.tripTop,.mapReadout{justify-content:space-between}
+.tripTop b{color:var(--ink)}
+.tripTop span{font-size:11px}
+.tripTop svg{width:15px}
+.tripTop span svg{color:#a8670b}
+.tripPath i,.tripEvents div:before{display:block;width:10px;height:10px;background:#0b913f;box-shadow:0 0 0 1px white,0 0 0 2px #93cb99;border-radius:50%}
+.tripPath s{border-top:2px solid #098741;flex:1}
+.tripPath:not(.step2) s:last-of-type,.step0 s:first-of-type{border-top:2px dashed #c9c7cd}
+.tripPath:not(.step2) i:last-child{background:#bbb;box-shadow:0 0 0 1px white,0 0 0 2px #ccc}
+.step0 s:first-of-type,.step2 s:last-of-type{flex:.1}
+.tripEnds{display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;line-height:1.4}
+.tripEnds span:last-child{text-align:right}
+.tripCard small,.tripInfo small,.mapReadout small{display:block;color:#686578;font-size:11px;margin:3px 0}
+.tripCustomer{border-top:1px solid #eee;padding-top:12px;font-weight:bold}
+.tripCustomer i{background:#f4effb;border-radius:50%;padding:9px 12px;font-style:normal}
+.tripCustomer small{font-weight:400}
+.tripCustomer svg{margin-left:auto;color:var(--ink)}
+.dispatchMap{position:relative;padding:8px;min-height:0}
+.dispatchMap .globalMap,.globalMap.fullscreen{height:100%;margin:0}
+.globalMap .roadmap{position:relative;display:grid;place-items:center;flex:1;overflow:hidden;min-height:180px}
+.globalMap .roadmap img,.globalMap iframe{position:absolute;width:100%;height:100%;object-fit:contain;border:0}
+.mapButtons{position:absolute;right:10px;bottom:45px;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px #1232}
+.mapButtons button{padding:8px;background:#232329;color:white;border:0;border-bottom:1px solid #ffffff35;border-radius:0}
+.mapButtons button:hover{background:#513270}
+.mapReadout,.mapLinks{flex-wrap:wrap;font-size:12px}
+.mapReadout{padding:10px 4px 4px}
+.mapLinks button,.mapLinks input,.mapLinks a{font-size:12px;padding:8px}
+.mapLinks a{background:#512284;color:white;display:inline-flex;align-items:center;text-decoration:none;border-radius:7px;gap:5px}
+.tripInfo{position:absolute;right:24px;top:24px;z-index:2;background:white;padding:14px;border-radius:12px;width:min(240px,45%);box-shadow:0 5px 24px #15294326;font-size:12px;overflow-wrap:anywhere;max-height:50%}
+.tripInfo a{color:#4f357a}
+.tripEvents{overflow:auto;scrollbar-width:thin}
+.tripEvents div{position:relative;margin:12px 2px 6px 4px;padding-left:18px}
+.tripEvents div:before{content:"";position:absolute;left:0;top:3px;width:7px;height:7px}
+.tripEvents div+div:before{background:#643287;box-shadow:none}
+.mapBlank{align-items:center;justify-content:center;gap:8px;padding:18px;text-align:center;color:#626b80}
+@media(max-width:1140px){
+.deliveryBoard{height:auto;min-height:0}
+.dispatchList{max-height:78dvh}
+.dispatchMap .globalMap:not(.fullscreen){height:55dvh;min-height:380px}
+.tripInfo{position:static;width:auto;max-height:200px;margin-top:10px;border:1px solid var(--line);box-shadow:none}
+}
+@media(max-width:760px){
+.deliveryBoard{display:flex;flex-direction:column}
+.tripScroll{display:flex;gap:10px;scroll-snap-type:x mandatory}
+.tripCard{flex:none;scroll-snap-align:start;max-width:95%;gap:12px}
+.dispatchList{padding:14px 10px 0;gap:7px}
+.mapLinks input{width:135px}
+}
+
+/* Delivery tracking */
+body:has(.deliveryBoard){background:white}
+body:has(.deliveryBoard) aside{background:white;color:#1f1630;border-right:1px solid #eeeaf1}
+body:has(.deliveryBoard) aside button{color:#292136;padding:11px 14px;margin:2px 0}
+body:has(.deliveryBoard) aside button:is(.active,:hover){background:#f4e9ff;color:#411360}
+body:has(.deliveryBoard) aside h6,body:has(.deliveryBoard) .brand small{color:#6f667e}
+body:has(.deliveryBoard) .brand{color:#42156b;border-bottom:1px solid #eeeaf1}
+body:has(.deliveryBoard) .brand div{background:#56218b}
+body:has(.deliveryBoard) main header{background:white;border-bottom:1px solid #eeeaf1}
+main .deliveryBoard{border:none;border-radius:0;height:calc(100dvh - 105px)}
+.deliveryBoard .dispatchList{padding-top:10px}
+.tripShare{margin-block:7px;font-size:12px;background:#f5efff;color:#471872;padding:7px}
+.tripInfo>a{margin:5px 0;padding:8px;border:1px solid #eee;border-radius:7px;text-decoration:none}
+.mapCheck{display:flex;flex-wrap:wrap;gap:10px;align-items:center;max-width:650px}
+.mapCheck :is(iframe,img){border:0;width:100%;height:300px;object-fit:contain}
+.mapCheck p{flex-basis:100%}
+.mapCheck a{color:#195abe}
+@media(max-width:1140px){main .deliveryBoard{height:auto}}
