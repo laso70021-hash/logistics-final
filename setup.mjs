@@ -1,6 +1,19 @@
 import {mkdirSync,copyFileSync,existsSync,writeFileSync} from 'node:fs'
 import {dirname} from 'node:path'
 const files={
+  "app__website.css": "app/website.css",
+  "app__dashboard__page.tsx": "app/dashboard/page.tsx",
+  "app__forgot-password__page.tsx": "app/forgot-password/page.tsx",
+  "app__help__page.tsx": "app/help/page.tsx",
+  "app__login__page.tsx": "app/login/page.tsx",
+  "app__pricing__page.tsx": "app/pricing/page.tsx",
+  "app__product__page.tsx": "app/product/page.tsx",
+  "app__signup__page.tsx": "app/signup/page.tsx",
+  "public__darkIcon.webp": "public/darkIcon.webp",
+  "public__lightIcon.webp": "public/lightIcon.webp",
+  "public__darkLogo.webp": "public/darkLogo.webp",
+  "public__lightLogo.webp": "public/lightLogo.webp",
+  "public__harbor.webp": "public/harbor.webp",
   "tests__print.cjs": "tests/print.cjs",
   "drizzle__0006_documents.sql": "drizzle/0006_documents.sql",
   "tests__access.mjs": "tests/access.mjs",
@@ -43,3 +56,4 @@ for (const [source,target] of Object.entries(files)) {
 }
 mkdirSync('.openai',{recursive:true})
 if(!existsSync('.openai/hosting.json'))writeFileSync('.openai/hosting.json','{"project_id":"REPLACE_WITH_SITE_ID","d1":"DB","r2":"BUCKET"}')
+

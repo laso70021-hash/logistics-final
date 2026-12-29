@@ -1,6 +1,10 @@
 # Swahivo Warehouse
 
-Version 16 includes Mapbox shipment tracking. Clone the repository and run node setup.mjs. The v13 archive is historical. The readable source files here also use double underscores as directory separators. Run node setup.mjs once in a fresh clone to restore the runtime source tree from those files. Use the archive for the full optional UI component library.
+The homepage is at /. Use /product for the interactive bin demo, /pricing for TZS plans, /help for support, /signup for registration, /login for sign-in, /forgot-password for recovery and /dashboard for the existing authenticated workspace.
+
+Super Admin → Settings → Edit website controls the headlines, announcement, contact address and four brand images. These settings are shared across the website and stored in the BUCKET binding separately from tenant logos. Treat those fields as public. This release keeps D1 and R2. The swahivo.com label does not configure DNS or change hosting permissions.
+
+Version 18 includes responsive product, pricing, help and account pages. Use a fresh checkout and run `node setup.mjs` before installation. Existing generated directories are preserved by setup. The v18 archive contains the complete source tree.
 
 # Swahivo Warehouse
 
@@ -59,9 +63,10 @@ The isolated test suite uses a disposable in-memory database and synthetic gatew
 
 ## Email accounts
 
-Open /?login=1 for the local sign-in form. Hosting must allow anonymous page visits for users without a ChatGPT account. The API still requires a valid session or a trusted gateway identity for warehouse records. Never forward untrusted identity headers. The platform owner continues to use gateway sign-in. Email users have 12-hour sessions. Sign out ends the session, and resetting a password invalidates every previous email session.
+Open /login for the local sign-in form. Hosting must allow anonymous page visits for users without a ChatGPT account. The API still requires a valid session or a trusted gateway identity for warehouse records. Never forward untrusted identity headers. The platform owner continues to use gateway sign-in. Email users have 12-hour sessions. Sign out ends the session, and resetting a password invalidates every previous email session.
 
 Registration and recovery require a one-time code. Super Admin → Sign-in requests shows pending requests for 24 hours. Independently verify control of the requested mailbox before issuing any code. Deliver it privately to the verified address. Replacement invalidates the old code. Codes expire after 15 minutes. For automatic email delivery configure RESEND_API_KEY as a secret and AUTH_FROM_EMAIL as a verified sender, then redeploy. These settings are optional. Without them use the manual process. Staff must use their invitation email. A new Company or Agent starts the existing invoiced plan on activation. Use the existing account email to preserve memberships.
 
 Run node tests/access.mjs to test the Worker and database locally. Run node tests/warehouse.mjs for the account, email transport simulation, dashboard and isolation checks.
+
 

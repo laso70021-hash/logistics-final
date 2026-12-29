@@ -257,6 +257,16 @@ env.BUCKET={put:(k,v)=>logos.set(k,v),get:k=>logos.has(k)?{body:logos.get(k),arr
 env.MAPBOX_PUBLIC_TOKEN='test-only-routing-value'
 await issue('Logo',{image:'invalid'},409)
 const png=(await (await import('sharp')).default({create:{width:45,height:30,channels:3,background:'blue'}}).png().toBuffer()).toString('base64')
+const publish={action:"PublishWebsite",site:{heading:"Swahivo Logistics",darkLogo:'data:image/png;base64,'+png,ignored:"private"}}
+await call('issuer',tenant,publish,403)
+await call('a','main',publish,403,'Manager')
+await call('a','main',{...publish,site:{lightLogo:'javascript:alert(1)'}},409)
+await call('a','main',publish)
+const readSite=await (await api.GET(new Request("https://example.com/api/store?website=1"))).json()
+assert.equal(readSite.heading,publish.site.heading)
+assert.equal(readSite.darkLogo,publish.site.darkLogo)
+assert.equal(readSite.ignored,undefined)
+logos.delete('website/settings-v1.json')
 await issue('Logo',{image:png,previewOnly:true})
 assert.equal(logos.size,0)
 await issue('Logo',{image:png})

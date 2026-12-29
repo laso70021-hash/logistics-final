@@ -38,6 +38,10 @@ async function handle(req: Request) {
     return fail("Invalid request", 403);
   const body = write ? await req.json() : {},
     { action: requested, id, customer, product, weight, spot, history, plan, role } = body;
+  if(!write && new URL(req.url).searchParams.get("website")==="1"){
+    const settings=await (env as any).BUCKET.get("website/settings-v1.json");
+    return settings?new Response(settings.body,{headers:{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}}):reply({});
+  }
   const identity = await authenticate(req,db,body,(env as any).WAREHOUSE_OWNER?.trim().toLowerCase(),next,env);
   if(identity instanceof Response)return identity;
   const {uid,email}=identity;
@@ -73,6 +77,26 @@ async function handle(req: Request) {
   if (elevated && (!admin || !firm || firm === "main" || !Number.isSafeInteger(body.revision)))
     return deny();
   const action = elevated ? requested.slice(5) : requested;
+  if(action==="PublishWebsite"){
+    if(!platformOwner||firm!=="main"||!write)return deny();
+    const site=body.site;
+    if(!site||typeof site!=="object")return fail("Invalid settings.");
+    const safe:Record<string,string>={};
+    for(const key of ["heading","intro","features","pricing","support","contact","announcement"]){
+      const value=site[key]??"";
+      if(typeof value!=="string"||value.length>(key==="intro"?240:90))return fail("Check the length of your text.");
+      safe[key]=value.trim();
+      if(key==="contact"&&safe[key]&&!/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(safe[key]))return fail("Enter a valid contact email.");
+    }
+    for(const key of ["darkLogo","lightLogo","darkIcon","lightIcon"]){
+      const image=site[key];
+      if(!image)continue;
+      if(typeof image!=="string"||image.length>300000||!/^data:image\/(webp;base64,UklGR|png;base64,iVBORw0KGgo)[\w+/]+=*$/.test(image))return fail("Unsupported image.");
+      safe[key]=image;
+    }
+    await (env as any).BUCKET.put("website/settings-v1.json",JSON.stringify(safe));
+    return reply(safe);
+  }
   if (action === "Create") {
     const name = String(body.name || "").trim();
     if (!name || name.length > 60) return fail("Enter a business name.");

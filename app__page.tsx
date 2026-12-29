@@ -122,11 +122,84 @@ async function request(firm = "", body = null, context=firm) {
 async function signOut(){
   try{
     await request("",{auth:"logout"});
-    window.location.replace("/?login=1");
+    window.location.replace("/login");
   }catch{alert("Unable to sign out. Please try again.")}
 }
-function AccessForm(){
-  const [mode,setMode]=state("login"),[kind,choose]=state("Company"),[email,setEmail]=state("");
+const websiteText={
+  heading:["Homepage headline","Every shipment in sight."],
+  intro:["Homepage introduction","Manage warehouse space, assign drivers and track deliveries from pickup to proof of delivery."],
+  features:["Product headline","One workspace for every handoff."],
+  pricing:["Pricing headline","Choose the right fit for your team."],
+  support:["Help headline","How can we help?"],
+  contact:["Support email",""],
+  announcement:["Announcement (optional)",""]
+};
+const marks={darkLogo:"Logo on light backgrounds",lightLogo:"Logo on dark backgrounds",darkIcon:"Icon on light backgrounds",lightIcon:"Icon on dark backgrounds"};
+const mark=(site,key)=>site[key]||"/"+key+".webp";
+const copy=(site,key)=>site[key]||websiteText[key][1];
+function useWebsite(){
+  const [site,setSite]=state<any>({});
+  useEffect(()=>{
+    let active=true;
+    const apply=value=>{if(active){setSite(value);const icon=document.querySelector<HTMLLinkElement>("#siteIcon");if(icon)icon.href=mark(value,window.matchMedia("(prefers-color-scheme: dark)").matches?"lightIcon":"darkIcon")}};
+    const change=e=>apply(e.detail);
+    window.addEventListener("branding",change);
+    fetch("/api/store?website=1").then(res=>res.ok?res.json():{}).then(apply).catch(()=>{});
+    return ()=>{active=false;window.removeEventListener("branding",change)};
+  },[]);
+  return site;
+}
+function Brand({light=false}){
+  const site=useWebsite();
+  return <img className="siteMark" src={mark(site,light?"lightLogo":"darkLogo")} alt="Swahivo"/>;
+}
+function WebsiteEditor(){
+  const [draft,edit]=state<any>(null),[notice,say]=state(""),[busy,wait]=state(false);
+  async function readSite(){
+    wait(true);say("");
+    try{const res=await fetch("/api/store?website=1");if(!res.ok)throw Error();edit(await res.json())}
+    catch{say("Unable to load site settings. Please retry.")}finally{wait(false)}
+  }
+  async function changeImage(file,key){
+    if(!file)return;
+    if(file.size>5242880||!/^image\/(png|jpeg|webp)$/.test(file.type))return say("Choose a PNG, WebP or JPEG under 5 MB.");
+    wait(true);say("");
+    try{
+      const pic=await createImageBitmap(file),canvas=document.createElement("canvas");
+      const scale=Math.min(1,800/pic.width,240/pic.height);
+      canvas.width=Math.max(1,Math.round(pic.width*scale));canvas.height=Math.max(1,Math.round(pic.height*scale));
+      canvas.getContext("2d").drawImage(pic,0,0,canvas.width,canvas.height);pic.close();
+      const value=canvas.toDataURL("image/webp",.94);
+      if(value.length>300000)throw Error();
+      edit(old=>({...old,[key]:value}));
+    }catch{say("Cannot process this image. Try a smaller logo.")}finally{wait(false)}
+  }
+  async function saveSite(e){
+    e.preventDefault();wait(true);say("");
+    try{
+      const data=await request("main",{action:"PublishWebsite",site:draft});
+      edit(data);window.dispatchEvent(new CustomEvent("branding",{detail:data}));say("Website updated.");
+    }catch(e){say(e.message)}finally{wait(false)}
+  }
+  return <div className="siteEdit">
+    <h3>Website · swahivo.com</h3>
+    <div className="actions"><button disabled={busy} onClick={()=>draft?edit(null):readSite()}>{draft?"Close editor":"Edit website"}</button><a href="/" target="_blank" rel="noopener">View site ↗</a></div>
+    {draft&&<form onSubmit={saveSite}>
+      <fieldset disabled={busy}>
+        {Object.entries(websiteText).map(([key,[label,base]])=><label key={key}>{label}<input type={key==="contact"?"email":"text"} maxLength={key==="intro"?240:90} required={!!base} value={draft[key]??base} onChange={e=>edit({...draft,[key]:e.target.value})}/></label>)}
+        <div className="logoGrid">{Object.entries(marks).map(([key,label])=><div key={key}>
+          <div className={key.startsWith("light")?"night":""}><img src={mark(draft,key)} alt={label}/></div>
+          <label>{label}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>changeImage(e.target.files?.[0],key)}/></label>
+          <button type="button" onClick={()=>edit({...draft,[key]:""})}>Use original</button>
+        </div>)}</div>
+        <button className="primary">Save website changes</button>
+      </fieldset>
+    </form>}
+    <p role="status">{notice}</p>
+  </div>
+}
+function AccessForm({initial="login",selected=""}){
+  const [mode,setMode]=state(initial),[kind,choose]=state("Company"),[email,setEmail]=state("");
   const [message,notify]=state(""),[problem,warn]=state(""),[busy,wait]=state(false);
   const titles={login:"Welcome back",register:"Create your account",forgot:"Forgot password?",activate:"Activate account",reset:"Reset password"};
   const chooseMode=next=>{setMode(next);notify("");warn("")};
@@ -149,14 +222,15 @@ function AccessForm(){
         else{
           const session=await request();
           if(session.email!==email.trim().toLowerCase()||session.loginKind==="Gateway")throw Error("Session unavailable. Please allow cookies and sign in again.");
-          window.location.replace("/");
+          window.location.replace("/dashboard");
         }
       }
     }catch(e){warn(e.message)}finally{wait(false)}
   }
-  return <div className="signPage">
+  return <div className="signPage brandAuth">
+    <div className="authScene"><a href="/"><Brand light/></a><div><h2>From the warehouse floor to the final mile.</h2><p>Swahivo Warehouse</p></div></div>
     <section className="accessPanel">
-      <div className="accessBrand"><Box size={34}/><div>SWAHIVO<small>Warehouse</small></div></div>
+      <div className="accessBrand"><a href="/"><Brand/></a></div>
       <h1>{titles[mode]}</h1>
       {mode==="login"&&<p>Sign in to your warehouse dashboard.</p>}
       {mode==="forgot"&&<p>Request a recovery code for your registered email.</p>}
@@ -169,16 +243,17 @@ function AccessForm(){
         {codeStep&&<label>One-time code<input autoComplete="one-time-code" name="code" required placeholder="Enter your code"/></label>}
         {(mode==="login"||codeStep)&&<label>{codeStep?"New password":"Password"}<input type="password" name="password" required minLength={15} maxLength={256} autoComplete={codeStep?"new-password":"current-password"}/>{codeStep&&<small>At least 15 characters</small>}</label>}
         {codeStep&&<label>Confirm password<input type="password" name="confirm" required minLength={15} maxLength={256} autoComplete="new-password"/></label>}
-        {mode==="login"&&<button type="button" className="link forgot" onClick={()=>chooseMode("forgot")}>Forgot password?</button>}
+        {mode==="login"&&<button type="button" className="link forgot" onClick={()=>window.location.assign("/forgot-password")}>Forgot password?</button>}
+        {business&&selected&&selected!=="Agent"&&<p>You selected {selected}. After activation, open Subscription to {selected==="Enterprise"?"request a quote":"switch plans"}.</p>}
         {business&&<p>New businesses start on Agent at TZS 49,000 per month. Activation creates an invoice. No automatic payment.</p>}
         {problem&&<p role="alert">{problem}</p>}
         <button disabled={busy} className="primary">{busy?"Please wait…":({login:"Sign in",register:"Request activation",forgot:"Request recovery code",activate:"Activate and sign in",reset:"Save new password"})[mode]}<ArrowRight size={17}/></button>
       </form>
       <div className="accessLinks">
-        {mode==="login"?<button className="link" onClick={()=>chooseMode("register")}>Create account</button>:<button className="link" onClick={()=>chooseMode("login")}>Back to sign in</button>}
+        {mode==="login"?<button className="link" onClick={()=>window.location.assign("/signup")}>Create account</button>:<button className="link" onClick={()=>window.location.assign("/login")}>Back to sign in</button>}
         {(mode==="forgot"||registration||mode==="login")&&<button className="link" onClick={()=>chooseMode(mode==="forgot"?"reset":"activate")}>{mode==="forgot"?"I have a recovery code":"I have an activation code"}</button>}
       </div>
-      {mode==="login"&&<a className="adminEntry" target="_top" href="/signin-with-chatgpt?return_to=%2F%3Fgateway%3D1">Administrator or existing ChatGPT sign-in</a>}
+      {mode==="login"&&<a className="adminEntry" target="_top" href="/signin-with-chatgpt?return_to=%2Fdashboard%3Fgateway%3D1">Administrator or existing ChatGPT sign-in</a>}
     </section>
   </div>
 }
@@ -210,7 +285,21 @@ function AccessRequests(){
   </section>
 }
 
-export default function App() {
+function WarehouseLoader() {
+  const site=useWebsite();
+  return (
+    <div className="warehouseSplash" role="status" aria-live="polite">
+      <div className="warehouseIntro">
+        <img src={mark(site,"darkIcon")} alt=""/>
+        <strong>Swahivo Warehouse</strong>
+        <span>Opening your workspace…</span>
+        <div className="warehouseProgress" aria-hidden="true" />
+      </div>
+    </div>
+  );
+}
+
+export function WarehouseApp() {
   const [needsLogin,showLogin]=state(false);
   const [customer, view] = state(false);
   const [returning,setReturning]=state(false);
@@ -251,13 +340,14 @@ export default function App() {
   useEffect(() => {
     const query=new URLSearchParams(window.location.search);
     if(query.has("login"))showLogin(true);
-    else if(query.has("gateway"))request("",{auth:"gateway"}).then(()=>window.location.replace("/")).catch(()=>showLogin(true));
+    else if(query.has("gateway"))request("",{auth:"gateway"}).then(()=>window.location.replace("/dashboard")).catch(()=>showLogin(true));
     else load();
     function restore(e){if(e.persisted)window.location.reload()}
     window.addEventListener("pageshow",restore);
     return ()=>window.removeEventListener("pageshow",restore);
   }, []);
   if(needsLogin)return <AccessForm/>;
+  if(!session && !message)return <WarehouseLoader/>;
   if (customer && session)
     return <Portal session={session} load={load} back={(picker=false) => {setReturning(picker===true);view(false)}} />;
   if (firm)
@@ -282,7 +372,7 @@ export default function App() {
       {session ? (
         <><Accounts {...{ session, firm, load }} /><button onClick={signOut}>Sign out</button></>
       ) : (
-        message || "Opening your warehouse…"
+        message
       )}
     </section>
   );
@@ -937,10 +1027,11 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     ["Assigned", 96 - free.length, Box, "yellow", 2, "In storage"],
     ["Awaiting putaway", pending.length, Clock3, "purple", 3],
   ];
-  if (problem || !account)
+  if (!problem && !account) return <WarehouseLoader/>;
+  if (problem)
     return (
       <section className="welcome pad">
-        <h3>{problem || "Opening warehouse…"}</h3>
+        <h3>{problem}</h3>
         {problem && <button onClick={()=>switchRole("")}>Return to assigned role</button>}
         {problem && <Accounts {...{ session, firm, load }} />}
       </section>
@@ -1384,12 +1475,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     <>
       <aside className={menu ? "open" : ""}>
         <div className="brand">
-          {logoImage || <> <div>
-            <Box />
-          </div>
-          <span>
-            SWAHIVO<small>Logistics OS</small>
-          </span></>}
+          {logoImage || <Brand light={page!==27}/>}
         </div>
 
         {line(dashboard,LayoutDashboard,activeRole==="Owner"?(agent?"Agent Dashboard":"Company Dashboard"):activeRole+" Dashboard")}
@@ -2247,6 +2333,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
               <button onClick={() => route(8)}>Manage accounts</button>
               <button onClick={portal}>Customer dashboard</button>
               {can("Billing") && <button onClick={()=>open("Workspace logo")}>Workspace logo</button>}
+              {account.admin && <WebsiteEditor/>}
               {account.admin && <MapboxCheck firm={firm}/>}
               {account.admin && <p>Mapbox · {account.routing?"Configured":"Unavailable"}</p>}
             </section>
@@ -3532,7 +3619,7 @@ function Portal({ session, back, load }) {
   return (
     <>
     <aside className={drawer?"open":""}>
-      <div className="brand"><div><Box/></div><span>SWAHIVO<small>Customer portal</small></span></div>
+      <div className="brand"><Brand light/></div>
       {["Customer dashboard","My shipments","Service requests"].map((name,i)=><button key={name} className={panel===i?"active":""} onClick={()=>{selectPanel(i);showDrawer(false)}}>{i===0?<LayoutDashboard/>:i===1?<Package/>:<Truck/>}{name}</button>)}
       <button onClick={()=>back(true)}><UserRoundCog/>Switch role</button>
       <button onClick={signOut}><ArrowRight/>Sign out</button>
@@ -4096,4 +4183,103 @@ async function outputPages(name,logo,print){
   const a=document.createElement("a");a.href=URL.createObjectURL(pdfBytes(images));
   a.download=name+".pdf";document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+
+const siteNav=[["Home","/"],["Product","/product"],["Pricing","/pricing"],["Help center","/help"]];
+const services=[
+  [Warehouse,"Warehouse map","Find an open bin, store a package and see the location turn from green to yellow."],
+  [ScanLine,"QR labels","Print a label at receiving and scan it at each handoff to update the package record."],
+  [Truck,"Live tracking","Assign a driver, follow the road route and check the estimated arrival time on Professional."],
+  [Users,"Team access","Give drivers their assigned trips and customers their own package history."],
+  [ReceiptText,"Documents","Create branded receipts, delivery notes and invoices using your workspace details."],
+  [ChartColumn,"Reports","Review warehouse capacity, shipment activity and pending work before the next shift."]
+] as const;
+function DemoBins(){
+  const [assigned,set]=state([1,4,5,8,9]),[selected,pick]=state(2);
+  const occupied=assigned.includes(selected);
+  return <div className="webDemo">
+    <div><small>INTERACTIVE DEMO</small><h2>Try a storage assignment.</h2><p>Choose any bin to assign or release a sample package. This preview stays on this page.</p>
+      <b>Rack 05 · Bin {String(selected).padStart(2,"0")} · {occupied?"Assigned":"Available"}</b>
+      <button className="webBtn" onClick={()=>set(occupied?assigned.filter(i=>i!==selected):[...assigned,selected])}>{occupied?"Release bin":"Assign sample package"}<ArrowRight/></button>
+    </div>
+    <div className="webBins">{Array.from({length:12},(_,i)=>i+1).map(i=><button key={i} aria-pressed={selected===i} className={assigned.includes(i)?"used":""} onClick={()=>pick(i)}><Box/>B{String(i).padStart(2,"0")}</button>)}</div>
+  </div>
+}
+function SitePrices(){
+  const [tier,set]=state(0);
+  return <>
+    <div className="webTiers">{Object.keys(plans).map((name,i)=><button key={name} aria-pressed={tier===i} onClick={()=>set(i)}>{name}</button>)}</div>
+    <div className="webPrices">{Object.entries(plans).map(([name,plan],i)=><div key={name} className={tier===i?"picked":""}>
+      <h3>{name}</h3><strong>{plan.price?"TZS "+plan.price.toLocaleString("en-US"):"Custom quote"}</strong>
+      <p>{plan.price?"Monthly · "+plan.seats+" users":"Custom user limits"}<br/>{plan.cap?plan.cap.toLocaleString("en-US")+" shipments / month":"Custom shipment volume"}</p>
+      <a className="webBtn" href={"/signup?plan="+name}>{i===0?"Get started":"Choose "+name}</a>
+      {i>0&&<b>Everything in {Object.keys(plans)[i-1]}, plus</b>}
+      {plan.features.map(f=><div key={f}><Check/>{f}</div>)}
+    </div>)}</div>
+    <p className="priceNote">New businesses start on Agent. Change plans or request an Enterprise quote under Subscription after activation. Payments are confirmed manually.</p>
+  </>
+}
+function SiteHelp({site}){
+  const [term,update]=state("");
+  const answers=[
+    ["How do I create a business account?","Select Sign up, choose Company or Agent and request activation. Verify your email with the administrator and enter your code to create a password."],
+    ["How do I join as staff?","Ask your manager to invite your email under Users & Permissions. Sign up as Staff using that address. Accept the invitation in Businesses."],
+    ["How can I track my shipment?","Sign in as a customer using the email attached to the package. Open My shipments and select View on map when a route or location is available."],
+    ["How do I share a vehicle location?","Open Live Tracking on a Professional or Enterprise workspace. Choose your assigned shipment and select Share this device’s GPS. Allow location access and keep the page open."],
+    ["How do I change plans?","Owners can open Subscription to see available plans and monthly limits. Review your usage before downgrading."],
+    ["What if I forgot my password?","Select Forgot password on the login page. Request a recovery code and use it to choose a new password."]
+  ].filter(a=>a.join(" ").toLowerCase().includes(term.toLowerCase().trim()));
+  return <div className="webHelp">
+    <input aria-label="Search help" type="search" placeholder="Search help articles" value={term} onChange={e=>update(e.target.value)}/>
+    {!answers.length&&<p>No matches. Try “shipment” or “password”.</p>}
+    {answers.map(([q,a])=><details key={q}><summary>{q}</summary><p>{a}</p></details>)}
+    {site.contact&&<p>Still need help? <a href={"mailto:"+site.contact}>{site.contact}</a></p>}
+  </div>
+}
+export function Website({page="home"}){
+  const site=useWebsite(),[menu,toggle]=state(false);
+  const home=page==="home",product=page==="product";
+  return <div className={"webSite "+(home?"homeWeb":"subWeb")}>
+    <div className="webTop">
+      <nav className="webNav">
+        <a href="/" aria-label="Swahivo home"><img src={mark(site,"darkLogo")} className="siteMark" alt="Swahivo"/></a>
+        <div className={menu?"webMenu opened":"webMenu"} id="webNavigation">{siteNav.map(([name,url])=><a key={url} aria-current={(home?"/":"/"+page)===url?"page":undefined} href={url}>{name}</a>)}</div>
+        <div className="webActions"><a href="/login">Log in</a><a className="webBtn" href="/signup">Sign up <ArrowUpRight/></a>
+          <button aria-label={menu?"Close menu":"Open menu"} aria-expanded={menu} aria-controls="webNavigation" onClick={()=>toggle(!menu)}>{menu?<X/>:<Menu/>}</button>
+        </div>
+      </nav>
+      {home?<div className="webHero">
+        <a href="/product" className="webPill"><img alt="" src={mark(site,"darkIcon")}/>{site.announcement||"Warehouse & delivery management"}<ArrowRight/></a>
+        <h1>{copy(site,"heading")}</h1><p>{copy(site,"intro")}</p>
+        <div className="webActions"><a className="webBtn" href="/signup">Get started <ArrowUpRight/></a><a className="webBtn ghost" href="/product">Explore product</a></div>
+      </div>:<div className="webTitle"><small>{product?"PLATFORM":page==="pricing"?"MONTHLY PLANS":"HELP CENTER"}</small><h1>{copy(site,product?"features":page==="pricing"?"pricing":"support")}</h1></div>}
+    </div>
+    <div className="webBody">
+      {(home||product)&&<>
+        {home&&<div className="webTitle"><small>THE PLATFORM</small><h2>{copy(site,"features")}</h2></div>}
+        {product&&<DemoBins/>}
+        <div className="webFeatures">{services.slice(0,home?3:6).map(([Icon,title,detail])=><div key={title}><Icon/><h3>{title}</h3><p>{detail}</p></div>)}</div>
+        <div className="webEnd"><h2>Find a plan for your operation.</h2><a href="/pricing" className="webBtn">View pricing <ArrowRight/></a></div>
+      </>}
+      {page==="pricing"&&<SitePrices/>}
+      {page==="help"&&<SiteHelp site={site}/>}
+    </div>
+    <div className="webFoot"><div><a href="/"><img src={mark(site,"lightLogo")} className="siteMark" alt="Swahivo"/></a>
+      {siteNav.map(([name,url])=><a key={url} href={url}>{name}</a>)}<a href="/dashboard">Dashboard</a></div>
+      <div><span className="webSignature"><img src={mark(site,"lightIcon")} alt=""/>© {new Date().getFullYear()} Swahivo</span><span>swahivo.com</span></div>
+    </div>
+  </div>
+}
+export function SignPage({initial}){
+  const [selected,select]=state("");
+  useEffect(()=>{const name=new URLSearchParams(location.search).get("plan");if(name&&Object.hasOwn(plans,name))select(name)},[]);
+  return <AccessForm initial={initial} selected={selected}/>;
+}
+export default function App(){
+  const [legacy,redirect]=state(false);
+  useEffect(()=>{
+    const params=new URLSearchParams(location.search);
+    if(params.has("login")||params.has("gateway")){redirect(true);location.replace(params.has("gateway")?"/dashboard?gateway=1":"/login")}
+  },[]);
+  return legacy?<WarehouseLoader/>:<Website/>;
 }

@@ -2166,3 +2166,62 @@ main .deliveryBoard{border:none;border-radius:0;height:calc(100dvh - 105px)}
 .pickupPin,.vanPin{background:#171a20;border:3px solid white;border-radius:50%;box-shadow:0 1px 7px #10284988}
 .vanPin{border-radius:5px;background:linear-gradient(#fff 15%,#162235 15% 32%,white 32% 85%,#14243a 85%);border:2px solid #151b29;transform-origin:center;outline:1px solid white}
 .globalMap.fullscreen{z-index:1000}
+
+.warehouseSplash {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: 20px;
+  background: radial-gradient(ellipse at center, #fff 15%, #f3f7fd 100%);
+  color: #0b1c36;
+  text-align: center;
+  font-family: system-ui, sans-serif;
+}
+.warehouseIntro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+}
+.warehouseIntro img {object-fit:contain;
+  width: 58px;
+  height: 62px;
+  filter: drop-shadow(0 8px 10px #135aca20);
+  margin-bottom: 21px;
+}
+.warehouseIntro strong {
+  font-size: clamp(21px, 4.5vw, 27px);
+  letter-spacing: -.04em;
+  line-height: 1.25;
+}
+.warehouseIntro span {
+  margin-top: 8px;
+  font-size: 14px;
+  color: #566782;
+}
+.warehouseProgress {
+  width: min(190px, 65vw);
+  height: 4px;
+  margin-top: 24px;
+  background: #e1ebfa;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.warehouseProgress::after {
+  content: "";
+  display: block;
+  width: 44%;
+  height: 100%;
+  background: #146cf4;
+  border-radius: inherit;
+  animation: warehouseSlide 1.35s ease-in-out infinite;
+}
+@keyframes warehouseSlide {
+  from {transform: translateX(-100%)}
+  to {transform: translateX(228%)}
+}
+@media (prefers-reduced-motion: reduce) {
+  .warehouseProgress::after {animation: none; margin: auto}
+}

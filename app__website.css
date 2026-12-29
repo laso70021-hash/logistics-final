@@ -1,0 +1,143 @@
+.siteMark{display:block;width:142px;max-width:100%;height:auto;object-fit:contain}
+aside .brand .siteMark{width:76%;max-height:47px}
+.webSite,.brandAuth{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#0c2445;--sky:#145ddd;--night:#081f3e;background:#fff}
+.webSite a,.brandAuth a{color:inherit;text-decoration:none}
+.webSite h1,.webSite h2,.webSite h3,.brandAuth h2{margin:0;letter-spacing:-.05em;line-height:1.06;overflow-wrap:anywhere}
+.webSite h2{font-size:clamp(32px,3.6vw,54px)}
+.webSite h3{font-size:23px;letter-spacing:-.035em}
+.webSite p{color:#425b74;font-size:16px;line-height:1.58;margin:14px 0 0}
+.webSite small{display:block;font-weight:650;letter-spacing:.14em;font-size:11px;color:#1563d6;margin-bottom:16px}
+.webTop{position:relative;background:linear-gradient(#e1f3ff,#fff);padding:22px max(5%,calc((100% - 1340px)/2))}
+.homeWeb .webTop{min-height:clamp(700px,58vw,980px);background:linear-gradient(180deg,#eef8ff9e 0%,#e3f4ff26 34%,transparent 73%),url('/harbor.webp') bottom center/100% auto no-repeat,linear-gradient(#e8f6ff,#caeaff)}
+.webNav,.webMenu,.webActions,.webSite .webBtn,.webEnd,.webFoot>div,.webPill{display:flex;align-items:center;gap:24px}
+.webNav,.webEnd,.webFoot>div{justify-content:space-between}
+.webNav{position:relative;z-index:4;background:#ffffffed;border-radius:18px;padding:14px 18px 14px 28px;box-shadow:0 4px 18px #23385309;border:1px solid white;font-size:15px;font-weight:550}
+.webMenu{gap:clamp(18px,3vw,44px)}
+.webMenu a[aria-current],.webMenu a:hover,.webNav a:not(.webBtn):hover{color:var(--sky)}
+.webActions>button,.webTiers{display:none}
+.webSite .webBtn,.brandAuth .primary{display:inline-flex;justify-content:center;gap:12px;background:var(--night);color:white;border-radius:11px;padding:16px 24px;font-weight:600;font-size:15px;border:none;min-height:46px;transition:background .2s}
+.webNav .webBtn{padding:12px 19px}
+.webSite .ghost{background:#ffffffec;color:var(--night);border:1px solid #dceaf5}
+.webSite .webBtn:hover,.brandAuth .primary:hover{background:var(--sky);color:white}
+.webHero{margin:clamp(56px,5.3vw,110px) 0 0 2%;max-width:56%;padding-bottom:19vw}
+.webHero h1{font-size:clamp(58px,6.15vw,108px);line-height:1.01;max-width:9.2em;font-weight:600;letter-spacing:-.065em;text-wrap:balance}
+.webHero p{font-size:clamp(17px,1.33vw,22px);width:min(490px,96%);color:#253e58;margin:21px 0 29px;text-wrap:pretty}
+.webHero .webActions{gap:12px}
+.webHero .webBtn:not(.ghost),.webEnd .webBtn{background:#115bdc}
+.webHero .webBtn:not(.ghost):hover,.webEnd .webBtn:hover{background:#093c95}
+.webPill{width:fit-content;border-radius:40px;background:#ffffffb8;border:1px solid #fff;padding:8px 13px;gap:9px;font-size:13px;font-weight:550;margin-bottom:23px;overflow-wrap:anywhere}
+.webPill img,.webPill svg{width:16px;height:16px;object-fit:contain}
+.webBody{width:min(90%,1280px);margin:auto;padding:40px 0 90px}
+.webTitle{text-align:center;padding:58px 0 42px;margin:auto;max-width:830px}
+.webTitle h1{font-size:clamp(40px,5.1vw,78px);text-wrap:balance}
+.webFeatures,.webPrices{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.webFeatures>div{background:#f5f9fd;padding:36px;border-radius:21px}
+.webFeatures svg{color:#1265e3;width:32px;height:32px;margin-bottom:33px}
+.webEnd,.webDemo{background:#e8f5ff;border-radius:22px;padding:clamp(24px,4vw,64px);margin-top:30px}
+.webEnd h2{font-size:clamp(26px,3vw,42px)}
+.webEnd a{flex-shrink:0}
+.webDemo{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:7%;margin:0 0 32px}
+.webDemo b{display:block;margin:24px 0 14px}
+.webBins{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+.webBins button{display:grid;justify-items:center;padding:14px 3px;background:#c5f2dd;color:#005539;border:1px solid #9bdfbe}
+.webBins button.used{background:#ffe89f;color:#644007;border-color:#f6cd62}
+.webBins button[aria-pressed=true]{outline:2px solid #145ddd;outline-offset:2px}
+.webPrices{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.webPrices>div{padding:28px 18px;border:1px solid #dae5f1;border-radius:18px}
+.webPrices>div:nth-child(3){background:#0b2752;color:white}
+.webPrices>div:nth-child(3) p{color:#c0d6ef}
+.webPrices>div:nth-child(3) .webBtn{background:white;color:var(--night)}
+.webPrices strong{display:block;margin:26px 0 0;font-size:clamp(18px,1.55vw,24px);letter-spacing:-.04em}
+.webPrices p,.webPrices b,.webPrices>div>div{font-size:14px;line-height:1.55}
+.webPrices .webBtn{width:100%;margin:22px 0;font-size:14px;padding:10px 5px}
+.webPrices>div>div{display:flex;gap:7px;margin-top:12px}
+.webPrices svg{color:#14a493}
+.webSite .priceNote{font-size:14px;text-align:center;max-width:720px;margin:32px auto 0}
+.webHelp{max-width:790px;margin:auto}
+.webHelp input{width:100%;font-size:16px;padding:18px;border-radius:14px;margin-bottom:20px}
+.webHelp details{padding:23px 0;border-bottom:1px solid #dfe7ef}
+.webHelp summary{cursor:pointer;font-weight:600;font-size:18px}
+.webHelp a{color:var(--sky)}
+.webFoot{background:#071c39;color:#fff;padding:54px 6% 30px}
+.webFoot>div{max-width:1280px;margin:auto;flex-wrap:wrap}
+.webFoot>div:first-child a:first-child{margin-right:auto}
+.webFoot>div+div{border-top:1px solid #ffffff29;margin-top:36px;padding-top:24px;color:#c1d1e6}
+.signPage.brandAuth{grid-template-columns:1fr 1fr;padding:16px;gap:18px}
+.authScene{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;align-self:stretch;justify-self:stretch;background:linear-gradient(180deg,#071e40cb,transparent 38%,#071d3ee6),url('/harbor.webp') 80% center/cover;border-radius:24px;color:white;padding:clamp(25px,4vw,72px)}
+.authScene h2{font-size:clamp(35px,4vw,65px);max-width:520px}
+.brandAuth .accessPanel{border:none;box-shadow:none;max-width:100%;min-width:0}
+.brandAuth .accessBrand{margin:0 0 32px}
+.brandAuth .accessPanel h1{letter-spacing:-.05em;font-size:35px}
+.brandAuth .accessPanel input,.brandAuth .accessPanel select{font-size:16px;font-weight:400;min-height:48px}
+.brandAuth .accessPanel button.primary{height:auto;cursor:pointer}
+.brandAuth .accessLinks{flex-wrap:wrap}
+.siteEdit{margin:20px 0;padding:18px;border:1px solid var(--line);border-radius:12px;background:#f7faff}
+.siteEdit fieldset{min-width:0;padding:0;margin:0;border:none}
+.siteEdit label,.siteEdit input{display:block;width:100%;margin:10px 0}
+.logoGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:18px;margin-block:25px}
+.logoGrid>div{min-width:0}
+.logoGrid>div>div{height:92px;background:white;border-radius:9px;display:grid;place-items:center}
+.logoGrid>div>div.night{background:#081f3e}
+.logoGrid img{max-height:65px;max-width:80%}
+@media(max-width:1100px){
+.webPrices{grid-template-columns:repeat(3,minmax(0,1fr))}
+.webNav{gap:14px;padding:12px 16px}
+.webMenu,.webActions{gap:16px}
+.webSite .siteMark{width:122px}
+.homeWeb .webTop{min-height:0}
+.webHero{padding-bottom:25vw}
+}
+@media(max-width:870px){
+.webActions>button{display:flex;background:transparent;border:0;padding:8px}
+.webActions>button svg{width:23px;height:23px}
+.webMenu{display:none;position:absolute;top:calc(100% + 6px);left:0;right:0;background:white;padding:12px;border-radius:15px;box-shadow:0 12px 30px #071c3920}
+.webMenu.opened{display:grid;gap:0}
+.webMenu a{padding:14px}
+.webHero{max-width:80%;padding-bottom:33vw}
+.webFeatures,.webDemo{grid-template-columns:1fr;gap:24px}
+.webPrices{grid-template-columns:repeat(2,minmax(0,1fr))}
+.webEnd{flex-direction:column;text-align:center}
+.signPage.brandAuth{grid-template-columns:1fr;min-height:100dvh;background:#f2f8ff}
+.brandAuth .accessPanel{padding:28px 22px}
+.authScene{display:none}
+}
+@media(max-width:620px){
+.webTop{padding:14px 4% 8px}
+.homeWeb .webTop{background:linear-gradient(180deg,#e8f6ff 0%,transparent 35%) bottom/100% 66vw no-repeat,url('/harbor.webp') 78% bottom/auto 66vw no-repeat,#e8f6ff}
+.webNav{padding:10px 10px 10px 14px;gap:8px;border-radius:14px;font-size:14px}
+.webNav .siteMark{width:clamp(82px,26vw,118px)}
+.webNav .webActions{gap:10px}
+.webNav .webBtn{font-size:13px;padding:10px 12px;min-height:39px}
+.webNav .webBtn svg{display:none}
+.webActions>button{padding:6px 2px}
+.webHero{margin:48px auto 0;max-width:none;text-align:center;padding-bottom:50vw}
+.webHero h1{font-size:clamp(42px,12vw,63px);margin:auto}
+.webHero p{font-size:16px;margin:18px auto 23px;max-width:370px}
+.webHero .webActions{justify-content:center;gap:8px}
+.webHero .webBtn{padding:13px 15px;font-size:14px;gap:6px}
+.webPill{margin:0 auto 21px;font-size:12px}
+.webTitle{padding:42px 0 16px}
+.webBody{padding:12px 0 44px}
+.webFeatures{gap:12px}
+.webFeatures>div{padding:24px}
+.webFeatures svg{margin-bottom:18px}
+.webPrices{display:block}
+.webTiers{display:flex;gap:5px;padding:7px 0 16px;overflow:auto}
+.webTiers button{border-radius:25px;min-height:42px}
+.webTiers button[aria-pressed=true]{background:#0b2752;color:white}
+.webPrices>div{padding:28px}
+.webPrices>div:not(.picked){display:none}
+.webPrices strong{font-size:27px}
+.webFoot>div{gap:20px}
+.webFoot>div:first-child a:first-child{width:100%}
+.webSite .webBins button{padding:12px 1px;font-size:12px;gap:6px}
+.siteEdit{padding:10px}
+}
+.webSignature{display:flex;align-items:center;gap:9px}
+.webSignature img{width:22px;height:22px;object-fit:contain}
+@media(min-width:621px){
+.homeWeb .webTop{background:linear-gradient(180deg,#e4f4ff 0%,#e4f4ff00 32%) center bottom/100% 43.5vw no-repeat,url('/harbor.webp') center bottom/100% auto no-repeat,#e4f4ff}
+.webHero{padding-bottom:23vw}
+}
+@media(min-width:621px) and (max-width:870px){.webHero{padding-bottom:33vw}}
+@media(max-width:620px){.webTiers{flex-wrap:wrap}.webTiers button{font-size:13px}}

@@ -1,10 +1,11 @@
 import "leaflet/dist/leaflet.css";
 import "./globals.css";
+import "./website.css";
 export default function Layout({ children }) {
   return (
     <html lang="en">
       <head>
-        <title>Swahivo | Warehouse</title>
+        <title>Swahivo Warehouse | Logistics and tracking</title><link id="siteIcon" rel="icon" href="/darkIcon.webp"/>
       </head>
       <body>{children}</body>
     </html>
