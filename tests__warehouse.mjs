@@ -72,6 +72,7 @@ console.log(n,'checks passed')
 Date.now=()=>new Date().getTime()
 const g=(await call('g',null,{action:'Create',name:'G'})).firm
 const gme=()=>call('g',g)
+await call("g",g,null,403,"Viewer")
 await call('g',g,{action:'Invite',email:'m@test.com',role:'Manager'})
 await call('m',g,{action:'Join'})
 await call('m',g,{action:'Invite',email:'n@test.com',role:'Manager'},403)
@@ -506,3 +507,28 @@ await authCall({...automated,purpose:'reset'})
 await authCall({...automated,auth:'reset',code:mailed,password:crypto.randomUUID()})
 globalThis.fetch=origFetch
 console.log(n+' requests including simulated email delivery')
+await authCall({auth:"demo",role:"Company"},"",403)
+await authCall({auth:"demo",role:"Super Admin"},"",403,true)
+for(const role of ["Company","Agent","Customer",...Object.keys(catalog.permissions).filter(r=>r!=="Owner")]){
+ const {cookie}=await authCall({auth:"demo",role},"",200,true)
+ await authCall(null,cookie,403)
+ const demo=await authCall(null,cookie,200,true)
+ assert.equal(demo.demo,role)
+ assert.equal(demo.admin,false)
+ if(role==="Customer")assert.equal(demo.mine[0].id,"DEMO-1001")
+ else assert.equal(demo.accounts[0].role,["Agent","Company"].includes(role)?"Owner":role)
+ const target=demo.accounts[0]?.id || demo.providers[0].id
+ const read=await api.GET(new Request("https://site.test/api/store?firm="+encodeURIComponent(target),{headers:{cookie,"oai-authenticated-user-id":"a","oai-authenticated-user-email":"admin@test.example"}}))
+ assert.equal(read.status,role==="Customer"?403:200,role)
+ const workspace=role==="Customer"?null:await read.json()
+ assertLanding(demo,workspace,role)
+ if(workspace){
+   assert.equal(workspace.admin,false)
+   assert.equal(workspace.members.length>0,role!=="Agent" && catalog.permissions[workspace.me].includes("Team"),role)
+   assert.equal(workspace.accountRevision!==undefined,workspace.me==="Owner")
+   assert.equal(workspace.parcels.length,role==="Agent"?0:1)
+ }
+ await authCall({action:"Inspect",firm:target,id:"main"},cookie,403,true)
+ await authCall({action:"DocumentList",firm:"main"},cookie,403,true)
+}
+console.log(n+" checks including 14 demo identities")

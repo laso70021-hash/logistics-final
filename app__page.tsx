@@ -258,7 +258,6 @@ function AccessForm({initial="login",selected=""}){
         {mode==="login"?<button className="link" onClick={()=>window.location.assign("/signup")}>Create account</button>:<button className="link" onClick={()=>window.location.assign("/login")}>Back to sign in</button>}
         {(mode==="forgot"||registration||mode==="login")&&<button className="link" onClick={()=>chooseMode(mode==="forgot"?"reset":"activate")}>{mode==="forgot"?"I have a recovery code":"I have an activation code"}</button>}
       </div>
-      {mode==="login"&&<a className="adminEntry" target="_top" href="/signin-with-chatgpt?return_to=%2Fdashboard%3Fgateway%3D1">Administrator or existing ChatGPT sign-in</a>}
     </section>
   </div>
 }
@@ -304,6 +303,25 @@ function WarehouseLoader() {
   );
 }
 
+function DemoAccounts(){
+  const [pending,setPending]=state(""),[error,warn]=state("");
+  async function launch(role){
+    setPending(role);
+    try{await request("",{auth:"demo",role});location.replace("/dashboard")}
+    catch(e){warn(e.message);setPending("")}
+  }
+  return <section className="pad rolePicker" style={{maxWidth:680,margin:"4vh auto"}}>
+    <h1>Demo accounts</h1>
+    <p>Explore each dashboard with sample data. Changes persist in the demo workspaces. Use fictional information only.</p>
+    <button onClick={()=>location.assign("/dashboard")}>Return to Super Admin</button>
+    {error && <p role="alert">{error}</p>}
+    <div className="roleGrid">{["Company","Agent","Customer",...Object.keys(permissions).filter(r=>r!=="Owner")].map(role=>
+      <button key={role} disabled={!!pending} onClick={()=>launch(role)}><b>{role}</b><small>{pending===role?"Opening…":role==="Customer"?"Track DEMO-1001":role==="Agent"?"Demo agency":role==="Company"?"Demo company owner":"Demo company staff"}</small></button>)}</div>
+  </section>
+}
+function DemoReturn({session}){
+  return session.demo?<button onClick={async()=>{try{await request("",{auth:"gateway"});location.replace("/dashboard?demo=1")}catch(e){alert(e.message)}}}>Exit demo · {session.demo}</button>:null;
+}
 export function WarehouseApp() {
   const [needsLogin,showLogin]=state(false);
   const [customer, view] = state(false);
@@ -313,7 +331,7 @@ export function WarehouseApp() {
     [message, warn] = state("");
   const [roleVersion,changeRole]=state(0);
   function switchRole(role) {
-    if(role)roleSelections.set(firm,role);
+    if(role && session.admin)roleSelections.set(firm,role);
     else roleSelections.delete(firm);
     setReturning(false);changeRole(n=>n+1);
   }
@@ -353,8 +371,9 @@ export function WarehouseApp() {
   }, []);
   if(needsLogin)return <AccessForm/>;
   if(!session && !message)return <WarehouseLoader/>;
+  if(session?.admin && new URLSearchParams(location.search).has("demo"))return <DemoAccounts/>;
   if (customer && session)
-    return <Portal session={session} load={load} back={(picker=false) => {setReturning(picker===true);view(false)}} />;
+    return <Portal session={session} enter={async id=>{roleSelections.clear();await load(id);setReturning(false);view(false)}} load={load} back={(picker=false) => {setReturning(picker===true);view(false)}} />;
   if (firm)
     return (
       <Workspace
@@ -498,7 +517,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     [currentPage, go] = state<number|null>(null),
     [sel, select] = state(base[0]),
     [q, query] = state(""),
-    [modal, show] = state(showPicker?"Switch role":""),
+    [modal, show] = state(showPicker?"Dashboard view":""),
     [focus, pick] = state(""),
     [zoom, z] = state(1),
     [big, expand] = state(false),
@@ -1058,7 +1077,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
   const assigned=session.accounts.find(a=>a.id===firm);
 
   const ownerAccess=assigned?.role==="Owner";
-  const roleChoices=ownerAccess ? [...(session.admin && firm==="main"?["Super Admin"]:[]),"Owner",...Object.keys(permissions).filter(r=>r!=="Owner")] : [account.me];
+  const roleChoices=session.admin && ownerAccess ? [...(session.admin && firm==="main"?["Super Admin"]:[]),"Owner",...Object.keys(permissions).filter(r=>r!=="Owner")] : [account.me];
   function invoices(items, admin) {
     return (
       <section className="pad manage">
@@ -1483,6 +1502,8 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
           {logoImage || <Brand light={page!==27}/>}
         </div>
 
+        <DemoReturn session={session}/>
+        {session.admin && <button onClick={()=>location.assign("/dashboard?demo=1")}><Users/>Demo accounts</button>}
         {line(dashboard,LayoutDashboard,activeRole==="Owner"?(agent?"Agent Dashboard":"Company Dashboard"):activeRole+" Dashboard")}
         <h6>{activeRole==="Super Admin"?"Platform":activeRole}</h6>
         {can("Receive") && button("Create Shipment",Plus,()=>open("Create shipment"))}
@@ -1491,7 +1512,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         {visible(1) && button("Racks & Bins",Layers,()=>{route(1);expand(true)})}
         <h6>Account</h6>
         {line(22,Bell,"Notifications")}
-        <button onClick={()=>open("Switch role")}><UserRoundCog/>Switch role</button>
+        <button onClick={()=>open("Dashboard view")}><UserRoundCog/>Dashboard view</button>
         {!links.includes(23) && line(23,Settings2,"Settings")}
         <button onClick={signOut}><ArrowRight/>Sign out</button>
       </aside>
@@ -1588,7 +1609,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
             <Bell />
             {ops.filter((o) => o.status === "Open").length || ""}
           </button>
-          <button className="profile" aria-label={"Switch role · "+activeRole} title="Switch role" onClick={() => open("Switch role")}>
+          <button className="profile" aria-label={"Dashboard view · "+activeRole} title="Dashboard view" onClick={() => open("Dashboard view")}>
             <span className="avatar">
               {activeRole.slice(0, 2).toUpperCase()}
             </span>
@@ -1645,7 +1666,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
           {page === 8 && (
             <section className="pad manage">
               <button className="primary" onClick={portal}>
-                Customer dashboard & service requests
+                Customer dashboard
               </button>
               <Accounts {...{ firm, session, load }} />
             </section>
@@ -2945,11 +2966,20 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                   <small>{target.contact} · ID {target.id}</small>
                 </div>
               )}
-              {modal==="Switch role" ? (
+              {modal==="Dashboard view" ? (
                 <div className="rolePicker">
                   <strong>{account.name}</strong>
                   <small>{assigned?.kind} · {session.email}</small>
-                  <p>{ownerAccess?"Choose a role for this tab. Changes you make affect real records. Staff assignments stay the same.":"Your business owner manages your staff role."}</p>
+                  <h4>My dashboards</h4>
+                  <div className="roleGrid">
+                    {session.accounts.map(a=><button key={a.id} onClick={()=>{if(a.id===firm){if(roleSelections.has(firm))switchRole("");else {show("");route(dashboard)}}else load(a.id)}}>
+                      <b>{dashboardName(a,session)}</b><small>{a.name} · {a.role}</small>
+                    </button>)}
+                    <button onClick={portal}><b>Customer dashboard</b><small>My shipments and settings</small></button>
+                  </div>
+                  {session.admin && ownerAccess && <>
+                  <h4>Switch role</h4>
+                  <p>Changes affect real records. Staff assignments stay the same.</p>
                   <div className="roleGrid">
                     {roleChoices.map(r=><button key={r} aria-pressed={activeRole===r} disabled={busy||activeRole===r}
                       onClick={()=>switchRole(r==="Super Admin" || (r==="Owner"&&(!session.admin||firm!=="main"))?"":r)}>
@@ -2957,9 +2987,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                       <small>{activeRole===r?"Current role":r==="Super Admin"?"All businesses":r==="Owner"?"Workspace and billing":r==="Driver"?"Assigned deliveries":permissions[r].join(" · ")||"View inventory"}</small>
                     </button>)}
                   </div>
-                  <h4>Other dashboards</h4>
-                  {session.accounts.filter(a=>a.id!==firm).map(a=><button key={a.id} onClick={()=>{load(a.id)}}>{a.name} · {a.kind} · {a.role}</button>)}
-                  <button onClick={portal}>Customer dashboard</button>
+                  </>}
                   <button className="link" onClick={()=>route(8)}>Manage businesses and invitations</button>
                 </div>
               ) : modal === "Workspace logo" && can("Billing") ? (
@@ -3613,7 +3641,10 @@ function DeliveryTracking({firm,data,open,watch,track,canShare}){
     </div>
   </section>
 }
-function Portal({ session, back, load }) {
+function dashboardName(a,session){
+  return (session.admin && a.id==="main"?"Super Admin":a.role==="Owner"?a.kind:a.role)+" dashboard";
+}
+function Portal({ session, back, load, enter }) {
   const [panel,selectPanel]=state(0),[drawer,showDrawer]=state(false);
   const [msg, say] = state(""),
     [term, search] = state("");
@@ -3625,18 +3656,34 @@ function Portal({ session, back, load }) {
     <>
     <aside className={drawer?"open":""}>
       <div className="brand"><Brand light/></div>
-      {["Customer dashboard","My shipments","Service requests"].map((name,i)=><button key={name} className={panel===i?"active":""} onClick={()=>{selectPanel(i);showDrawer(false)}}>{i===0?<LayoutDashboard/>:i===1?<Package/>:<Truck/>}{name}</button>)}
-      <button onClick={()=>back(true)}><UserRoundCog/>Switch role</button>
+      <DemoReturn session={session}/>
+      {["Customer dashboard","My shipments","Settings"].map((name,i)=><button key={name} className={panel===i?"active":""} onClick={()=>{selectPanel(i);showDrawer(false)}}>{i===0?<LayoutDashboard/>:i===1?<Package/>:<Settings2/>}{name}</button>)}
+      <button onClick={()=>{showDrawer(false);selectPanel(3)}}><UserRoundCog/>Dashboard view</button>
       <button onClick={signOut}><ArrowRight/>Sign out</button>
     </aside>
     {drawer && <div className="shade" onClick={()=>showDrawer(false)}/>}
     <main><article className="portal">
       <div className="title">
-        <button className="mobile" onClick={()=>showDrawer(true)}><Menu/></button><h1>{["Customer Dashboard","My shipments","Service requests"][panel]}</h1>
-        <button onClick={()=>back(false)}>Accounts</button>
+        <button className="mobile" onClick={()=>showDrawer(true)}><Menu/></button><h1>{["Customer Dashboard","My shipments","Settings","Dashboard view"][panel]}</h1>
+        <button onClick={()=>selectPanel(3)}>Dashboard view</button>
       </div>
       <p>{session.email}</p>
-      <section hidden={panel===2} className="pad">
+      {panel===3 && <section className="pad rolePicker">
+        <h3>My dashboards</h3>
+        <div className="roleGrid">
+          <button onClick={()=>selectPanel(0)}><b>Customer dashboard</b><small>My shipments and settings</small></button>
+          {session.accounts.map(a=><button key={a.id} onClick={()=>enter(a.id)}><b>{dashboardName(a,session)}</b><small>{a.name} · {a.role}</small></button>)}
+        </div>
+        {!session.accounts.length && <p>Company, agent and staff dashboards appear here when access is granted.</p>}
+        {session.admin && <button onClick={()=>back(true)}>Switch role</button>}
+        <button onClick={()=>back(false)}>Accounts and invitations</button>
+      </section>}
+      {panel===0 && <div className="customerStats">
+        <button onClick={()=>selectPanel(1)}><Package/>My shipments<strong>{session.mine.length}</strong></button>
+        <button onClick={()=>selectPanel(1)}><Truck/>Delivered<strong>{session.mine.filter(a=>a.status==="Delivered").length}</strong></button>
+        <button onClick={()=>selectPanel(2)}><Settings2/>Service requests<strong>{session.requests.length}</strong></button>
+      </div>}
+      {panel<2 && <section className="pad">
         <h3>My shipments ({session.mine.length})</h3>
         <input
           placeholder="Track by package ID"
@@ -3670,8 +3717,9 @@ function Portal({ session, back, load }) {
               )}
             </details>
           ))}
-      </section>
-      <section hidden={panel===1} className="pad manage">
+      </section>}
+      {panel===2 && <section className="pad manage">
+        <button onClick={()=>back(false)}>Manage accounts and invitations</button>
         <h3>Service requests</h3>
         {session.providers.length===0 ? <p>Your provider will appear once a shipment is linked to your sign-in email.</p> : <form
           onSubmit={async (e) => {
@@ -3720,7 +3768,7 @@ function Portal({ session, back, load }) {
             {r.kind} · {JSON.parse(r.detail).notes} · {r.status}
           </div>
         ))}
-      </section>
+      </section>}
     </article></main></>
   );
 }

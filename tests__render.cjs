@@ -60,13 +60,13 @@ assert(!/Mapbox|SWAHIVO|Cloudflare|Leaflet|SQLite/.test(settings))
 assert(settings.includes('businessLogo')&&settings.includes('Document Center'))
 console.log('84 design combinations, document library and subscriber branding verified')
 for(const [role,admin] of [['Owner',true],['Owner',false],['Viewer',false]]){
-  idx=0;values=[{...account,me:'Viewer',admin:false},'','',data,1,'R01-B01','','Switch role']
+  idx=0;values=[{...account,me:'Viewer',admin:false},'','',data,1,'R01-B01','','Dashboard view']
   const session={admin,email:'a@example.com',accounts:[{id:'main',name:'Warehouse',kind:'Company',role},{id:'second',name:'Linked business',kind:'Agent',role:'Dispatcher'}]}
   const markup=render(react.createElement(Workspace,{session,firm:'main'}))
   const picker=markup.split('class="rolePicker"')[1]
-  assert(picker && picker.includes('Current role') && picker.includes('Linked business') && picker.includes('Customer dashboard'))
-  assert.equal(picker.includes('Warehouse Manager'),role==='Owner')
-  assert.equal(picker.includes('Super Admin'),admin)
+  assert(picker && picker.includes('Linked business') && picker.includes('Customer dashboard'))
+  assert.equal(picker.includes('Warehouse Manager'),admin)
+  assert.equal(picker.includes('Switch role'),admin)
 }
 console.log('Role switcher renders passed')
 const {workspaces,permissions}=load("app/plans.ts")
@@ -122,3 +122,12 @@ module.exports.assertLanding=function(session,account,expected){
   check(WebsiteEditor,{},['Edit website','View site'])
   console.log('Website, account pages and editor entry passed')
 }
+for(const panel of [0,1,2,3]){
+ idx=0;values=[panel,false,'','']
+ const session={mine:[],providers:[],requests:[{id:'r',kind:'Pickup',detail:'{"notes":"Sample request"}',status:'Pending'}],accounts:[{id:'test',name:'Linked workspace',role:'Owner',kind:'Agent'}]}
+ const html=render(react.createElement(Portal,{session}))
+ assert.equal(html.includes("Sample request"),panel===2)
+ assert.equal(html.includes("Agent dashboard"),panel===3)
+ assert(!html.includes('Switch role'))
+}
+console.log("Customer dashboard chooser and settings verified")

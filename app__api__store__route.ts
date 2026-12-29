@@ -42,7 +42,7 @@ async function handle(req: Request) {
     const settings=await (env as any).BUCKET.get("website/settings-v1.json");
     return settings?new Response(settings.body,{headers:{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}}):reply({});
   }
-  const identity = await authenticate(req,db,body,(env as any).WAREHOUSE_OWNER?.trim().toLowerCase(),next,env);
+  const identity = await authenticate(req,db,body,(env as any).WAREHOUSE_OWNER?.trim().toLowerCase(),next,env,permissions);
   if(identity instanceof Response)return identity;
   const {uid,email}=identity;
   const ok = () => reply({ ok: true }),
@@ -63,14 +63,15 @@ async function handle(req: Request) {
   )
     await make("main", "Swahivo").run();
   const selectedRole = req.headers.get("X-Workspace-Role");
-  const platformOwner = identity.kind==="Gateway" && !selectedRole && !!(await one(
+  const platformAdmin = identity.kind==="Gateway" && !!(await one(
     "SELECT id FROM firms WHERE id='main' AND owner=?",
     uid,
   ));
+  const platformOwner=platformAdmin && !selectedRole;
   const firm = write ? body.firm : new URL(req.url).searchParams.get("firm");
   const admin=platformOwner && (!firm || firm==="main" || ["AdminEditAccount","AdminDeleteAccount","AdminSubscribe","AdminRequest","State"].includes(requested));
   if (selectedRole) {
-    if(!firm || !Object.hasOwn(permissions,selectedRole) ||
+    if(!platformAdmin || !firm || !Object.hasOwn(permissions,selectedRole) ||
        !(await one("SELECT id FROM firms WHERE id=? AND owner=? AND state='Active'",firm,uid)))return deny();
   }
   const elevated = ["AdminEditAccount", "AdminDeleteAccount", "AdminSubscribe", "AdminRequest"].includes(requested);
@@ -306,7 +307,7 @@ async function handle(req: Request) {
     return reply({
 
       accounts,
-      loginKind:identity.kind,
+      loginKind:identity.kind,demo:identity.demo,
       invites,
       email,
       admin,
