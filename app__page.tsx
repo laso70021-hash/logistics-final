@@ -104,7 +104,44 @@ function roleHeaders(firm) {
   const role=roleSelections.get(firm);
   return role ? {"X-Workspace-Role":role} : {};
 }
+// Guest previews never use the authenticated store or change session cookies.
+const previewRoles=["Company","Agent","Customer",...Object.keys(permissions).filter(r=>r!=="Owner")];
+const previewParam=typeof window==="undefined"?null:new URLSearchParams(window.location.search).get("preview");
+const guestRole=previewRoles.includes(previewParam)?previewParam:previewParam===null?null:"all";
+function sampleStore(role){
+  const kind=role==="Agent"?"Agent":"Company",id="preview-"+kind.toLowerCase();
+  const me=["Company","Agent"].includes(role)?"Owner":role;
+  const can=a=>permissions[me]?.includes(a);
+  const staff=previewRoles.slice(3).map(role=>({role,email:role.toLowerCase().replaceAll(" ","-")+"@example.invalid",status:"Active"}));
+  const email=role.toLowerCase().replaceAll(" ","-")+"@example.invalid",name="Demo "+kind;
+  const created=Date.now()-3600000;
+  const history=[{label:"Received",t:created,actor:name}];
+  const d={from:"Dar es Salaam",to:"Arusha",client:"customer@example.invalid",driver:"driver@example.invalid",charge:45000,paid:false};
+  const item={id:"DEMO-1001",firm:id,customer:"Demo Customer",product:"Office supplies",weight:12,status:"Awaiting putaway",spot:null,created};
+  const customer=role==="Customer";
+  const session={admin:false,email,demo:role,preview:true,loginKind:customer?"Customer":me==="Owner"?kind:"Staff",
+    invites:[],requests:[],accounts:customer?[]:[{id,name,kind,role:me}],
+    providers:customer?[{id,name}]:[],mine:customer?[{...item,detail:d,history}]:[]};
+  const scan=can("Receive")||can("Store")||can("Dispatch");
+  const account={admin:false,email,me,kind,name,effective:"Professional",tier:4,locked:false,limit:100,cap:2000,used:1,
+    until:created+30*86400000,renew:false,canScan:scan||me==="Driver",canPaper:scan||can("Finance")||can("Team"),
+    profile:{},members:can("Team")?staff:[],bills:[],queue:[],quotes:[],audit:[],directory:[],layouts:[],binCards:[],ops:[],
+    parcels:[{...item,d,detail:JSON.stringify(d),history:JSON.stringify(history)}]};
+  return (firm,body)=>{
+    if(!body && !firm)return session;
+    if(!customer && firm===id){
+      if(!body)return account;
+      if(["DocumentList","ScanHistory"].includes(body.action))return [];
+    }
+    throw Error("This preview uses sample data. Sign in to save changes or use live services.");
+  };
+}
+const guestStore=guestRole && guestRole!=="all"?sampleStore(guestRole):null;
 async function request(firm = "", body = null, context=firm) {
+  if(guestRole){
+    if(!guestStore)throw Error("Choose a demo account.");
+    return guestStore(firm,body);
+  }
   let r = await fetch(
     "/api/store" + (firm ? "?firm=" + encodeURIComponent(firm) : ""),
     body
@@ -254,6 +291,7 @@ function AccessForm({initial="login",selected=""}){
         {problem&&<p role="alert">{problem}</p>}
         <button disabled={busy} className="primary">{busy?"Please wait…":({login:"Sign in",register:"Request activation",forgot:"Request recovery code",activate:"Activate and sign in",reset:"Save new password"})[mode]}<ArrowRight size={17}/></button>
       </form>
+      {mode==="login" && <button type="button" className="guestLaunch" onClick={()=>location.assign("/dashboard?preview=all")}><LayoutDashboard size={18}/>Demo Accounts<ArrowRight size={17}/></button>}
       <div className="accessLinks">
         {mode==="login"?<button className="link" onClick={()=>window.location.assign("/signup")}>Create account</button>:<button className="link" onClick={()=>window.location.assign("/login")}>Back to sign in</button>}
         {(mode==="forgot"||registration||mode==="login")&&<button className="link" onClick={()=>chooseMode(mode==="forgot"?"reset":"activate")}>{mode==="forgot"?"I have a recovery code":"I have an activation code"}</button>}
@@ -303,23 +341,25 @@ function WarehouseLoader() {
   );
 }
 
-function DemoAccounts(){
+function DemoAccounts({guest=false}){
   const [pending,setPending]=state(""),[error,warn]=state("");
   async function launch(role){
+    if(guest){location.assign("/dashboard?preview="+encodeURIComponent(role));return}
     setPending(role);
     try{await request("",{auth:"demo",role});location.replace("/dashboard")}
     catch(e){warn(e.message);setPending("")}
   }
   return <section className="pad rolePicker" style={{maxWidth:680,margin:"4vh auto"}}>
-    <h1>Demo accounts</h1>
+    <h1>Demo accounts</h1>{guest?<><p>Choose a dashboard to explore with fictional shipments and staff. This preview is read-only.</p><button onClick={()=>location.assign("/login")}>Back to sign in</button></>:<>
     <p>Explore each dashboard with sample data. Changes persist in the demo workspaces. Use fictional information only.</p>
-    <button onClick={()=>location.assign("/dashboard")}>Return to Super Admin</button>
+    <button onClick={()=>location.assign("/dashboard")}>Return to Super Admin</button></>}
     {error && <p role="alert">{error}</p>}
-    <div className="roleGrid">{["Company","Agent","Customer",...Object.keys(permissions).filter(r=>r!=="Owner")].map(role=>
+    <div className="roleGrid">{previewRoles.map(role=>
       <button key={role} disabled={!!pending} onClick={()=>launch(role)}><b>{role}</b><small>{pending===role?"Opening…":role==="Customer"?"Track DEMO-1001":role==="Agent"?"Demo agency":role==="Company"?"Demo company owner":"Demo company staff"}</small></button>)}</div>
   </section>
 }
 function DemoReturn({session}){
+  if(session.preview)return <button onClick={()=>location.replace("/dashboard?preview=all")}><LayoutDashboard/>Exit demo · {session.demo}</button>;
   return session.demo?<button onClick={async()=>{try{await request("",{auth:"gateway"});location.replace("/dashboard?demo=1")}catch(e){alert(e.message)}}}>Exit demo · {session.demo}</button>:null;
 }
 export function WarehouseApp() {
@@ -362,13 +402,16 @@ export function WarehouseApp() {
   }
   useEffect(() => {
     const query=new URLSearchParams(window.location.search);
-    if(query.has("login"))showLogin(true);
+    if(guestRole==="all"){save({preview:true});return}
+    if(guestRole)load();
+    else if(query.has("login"))showLogin(true);
     else if(query.has("gateway"))request("",{auth:"gateway"}).then(()=>window.location.replace("/dashboard")).catch(()=>showLogin(true));
     else load();
     function restore(e){if(e.persisted)window.location.reload()}
     window.addEventListener("pageshow",restore);
     return ()=>window.removeEventListener("pageshow",restore);
   }, []);
+  if(session?.preview && guestRole==="all")return <DemoAccounts guest/>;
   if(needsLogin)return <AccessForm/>;
   if(!session && !message)return <WarehouseLoader/>;
   if(session?.admin && new URLSearchParams(location.search).has("demo"))return <DemoAccounts/>;
@@ -551,7 +594,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
       set(v.parcels);
       update(v);
       block("");
-      connect("Live");
+      connect(session.preview?"Demo":"Live");
     } catch (e) {
       if(ticket!==refreshSequence.current)return;
       block(e.message);
@@ -600,6 +643,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     [picked, mark] = state<string[]>([]);
   useEffect(() => {
     if (!watch) return;
+    if(session.preview){track("");tell("Live GPS is disabled in demo mode.");return}
     if (!navigator.geolocation) {
       tell("Location is not supported on this device.");
       track("");
@@ -841,6 +885,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     e.preventDefault();
     wait(true);
     error("");
+    if(session.preview){wait(false);error("Read-only demo. Sign in to update shipments.");return}
     let form = Object.fromEntries(new FormData(e.target)),
       u = existing ? data.find((a) => a.id === existing) : unit;
     let action = ["Pick", "Release", "Dispatch"].includes(modal)
@@ -1514,7 +1559,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         {line(22,Bell,"Notifications")}
         <button onClick={()=>open("Dashboard view")}><UserRoundCog/>Dashboard view</button>
         {!links.includes(23) && line(23,Settings2,"Settings")}
-        <button onClick={signOut}><ArrowRight/>Sign out</button>
+        {session.preview?<button onClick={()=>location.assign("/login")}><ArrowRight/>Back to sign in</button>:<button onClick={signOut}><ArrowRight/>Sign out</button>}
       </aside>
       {menu && <div className="shade" onClick={() => toggle(false)} />}
 
@@ -3659,7 +3704,7 @@ function Portal({ session, back, load, enter }) {
       <DemoReturn session={session}/>
       {["Customer dashboard","My shipments","Settings"].map((name,i)=><button key={name} className={panel===i?"active":""} onClick={()=>{selectPanel(i);showDrawer(false)}}>{i===0?<LayoutDashboard/>:i===1?<Package/>:<Settings2/>}{name}</button>)}
       <button onClick={()=>{showDrawer(false);selectPanel(3)}}><UserRoundCog/>Dashboard view</button>
-      <button onClick={signOut}><ArrowRight/>Sign out</button>
+      {session.preview?<button onClick={()=>location.assign("/login")}><ArrowRight/>Back to sign in</button>:<button onClick={signOut}><ArrowRight/>Sign out</button>}
     </aside>
     {drawer && <div className="shade" onClick={()=>showDrawer(false)}/>}
     <main><article className="portal">

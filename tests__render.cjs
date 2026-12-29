@@ -1,6 +1,6 @@
 const requireHere=require('module').createRequire(process.cwd()+'/package.json'),ts=requireHere('typescript'),react=requireHere('react'),render=requireHere('react-dom/server').renderToStaticMarkup,fs=require('fs'),assert=require('assert')
 function load(path){
-let source=fs.readFileSync(path,'utf8').replace('export default function App','export {Workspace,Paper,DocumentCenter,ScanLog,Portal,WebsiteEditor,websiteDraft};function App')
+let source=fs.readFileSync(path,'utf8').replace('export default function App','export {sampleStore,previewRoles,DemoAccounts,Workspace,Paper,DocumentCenter,ScanLog,Portal,WebsiteEditor,websiteDraft};function App')
 let code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
 let out={};new Function('exports','require',code)(out,p=>p==='./plans'?load('app/plans.ts'):p==='react'?{...react,useState:v=>[idx in values?values[idx++]:more(v),()=>{}]}:requireHere(p));return out}
 let idx,values;function more(v){idx++;return v}
@@ -113,7 +113,7 @@ module.exports.assertLanding=function(session,account,expected){
   check(Website,{page:'product'},['Assign sample package'])
   check(Website,{page:'help'},['Search help'])
   check(SignPage,{initial:'register'},['Company','Agent','Staff','Customer','Request activation'])
-  check(SignPage,{initial:'login'},['Forgot password?','Sign in','Create account'])
+  check(SignPage,{initial:'login'},['Forgot password?','Sign in','Create account','Demo Accounts'])
   check(SignPage,{initial:'forgot'},['Request recovery code'])
   const reloaded=websiteDraft({heading:'Custom',intro:'',features:'',pricing:'',support:'',darkLogo:'retained'})
   assert.equal(reloaded.heading,'Custom')
@@ -131,3 +131,20 @@ for(const panel of [0,1,2,3]){
  assert(!html.includes('Switch role'))
 }
 console.log("Customer dashboard chooser and settings verified")
+{
+ const {sampleStore,previewRoles,DemoAccounts}=load("app/page.tsx")
+ idx=0;values=[]
+ const picker=render(react.createElement(DemoAccounts,{guest:true}))
+ assert(!picker.includes("Super Admin"))
+ assert.equal(previewRoles.length,14)
+ for(const role of previewRoles){
+   assert(picker.includes('>'+role+'<'))
+   const read=sampleStore(role),session=read(),firm=session.accounts[0]?.id
+   assert.equal(session.admin,false)
+   assert.throws(()=>read('main'))
+   assert.throws(()=>read(firm,{action:"Invite"}))
+   assert.throws(()=>read('',{auth:"gateway"}))
+   module.exports.assertLanding(session,firm?read(firm):null,role)
+ }
+ console.log("14 guest previews, local isolation and write restrictions passed")
+}
