@@ -45,7 +45,7 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import jsQR from "jsqr";
-let publicMap = "";
+
 const base = Array.from(
   { length: 96 },
   (_, i) =>
@@ -91,7 +91,7 @@ function Carton({ full }) {
     </svg>
   );
 }
-import { validLayout, defaultLayout, plans, permissions } from "./plans";
+import { validLayout, defaultLayout, plans, permissions, papers, designs, totals } from "./plans";
 const money = (n) => "TZS " + n.toLocaleString("en-US");
 const date = (n) =>
   new Date(n).toLocaleDateString("en-GB", {
@@ -108,8 +108,8 @@ async function request(firm = "", body = null) {
           body: JSON.stringify({ ...body, firm }),
         }
       : { cache: "no-store" },
-  );
-  const value = await r.json();
+  ).catch(()=>{throw Error("Connection unavailable. Try again.")});
+  const value = await r.json().catch(()=>{throw Error("Connection unavailable. Try again.")});
   if (!r.ok) throw new Error(value.error || "Please try again.");
   return value;
 }
@@ -121,7 +121,7 @@ export default function App() {
   async function load(next = "") {
     try {
       const v = await request();
-      publicMap = v.mapToken || "";
+
       save(v);
       warn("");
       let selected = next || localStorage.getItem("activeBusiness");
@@ -301,11 +301,12 @@ function Workspace({ firm, session, load, portal }) {
   const [directorySearch, findAccount] = state("");
   const [kindFilter, filterKind] = state("All");
   const [stateFilter, filterState] = state("All");
+  const [scanned, setScanned] = state("");
   const [cardDraft, setCardDraft] = state<any>(null);
   async function refresh() {
     try {
       let v = await request(firm);
-      publicMap = v.mapToken || "";
+
       set(v.parcels);
       update(v);
       block("");
@@ -384,7 +385,7 @@ function Workspace({ firm, session, load, portal }) {
         }
       },
       (e) => {
-        tell(e.message);
+        tell("Location unavailable. Check device permissions.");
         track("");
       },
       { enableHighAccuracy: true, maximumAge: 15000 },
@@ -568,6 +569,7 @@ function Workspace({ firm, session, load, portal }) {
     );
   }
   function open(m, a = null) {
+    setScanned("");
     remember(a?.history || "");
     error("");
     pick(a?.id || "");
@@ -803,6 +805,8 @@ function Workspace({ firm, session, load, portal }) {
         {problem && <Accounts {...{ session, firm, load }} />}
       </section>
     );
+  const logo=account.logo ? "/api/store?firm="+encodeURIComponent(firm)+"&logo="+account.logo : "";
+  const logoImage=logo ? <img className="businessLogo" src={logo} alt={account.name}/> : null;
   const roles = [
     "Viewer",
     "Operator",
@@ -967,7 +971,7 @@ function Workspace({ firm, session, load, portal }) {
     "Pricing",
     "Fleet Maintenance",
     "Live Tracking",
-    "Agent Dashboard",
+    "Document Center",
   ];
   const planIndex = Object.keys(plans).indexOf(account.effective);
   const editAccount = (mode) => {
@@ -988,6 +992,7 @@ function Workspace({ firm, session, load, portal }) {
         </div>
       </div>
       <div className="accountButtons">
+        <button onClick={()=>open("Workspace logo")}>{logo ? "Change logo" : "Upload logo"}</button>
         <button onClick={()=>editAccount("Edit account")}><Pencil/>Edit account</button>
         {planIndex < Object.keys(plans).length-1 && <button className="primary" onClick={()=>comparePlans("Upgrade")}><ArrowUp/>Upgrade</button>}
         {planIndex > 0 && <button onClick={()=>comparePlans("Downgrade")}><ArrowDown/>Downgrade</button>}
@@ -1080,7 +1085,7 @@ function Workspace({ firm, session, load, portal }) {
       )}
       {unit.status === "Dispatched" && (
         <>
-          <Geo gps={unit.d?.gps} from={unit.d?.from} to={unit.d?.to} />
+          <Geo firm={firm} id={unit.id} gps={unit.d?.gps} from={unit.d?.from} to={unit.d?.to} />
           {(can("Dispatch") || account.me === "Driver") && (
             <>
               <button
@@ -1229,12 +1234,12 @@ function Workspace({ firm, session, load, portal }) {
     <>
       <aside className={menu ? "open" : ""}>
         <div className="brand">
-          <div>
+          {logoImage || <> <div>
             <Box />
           </div>
           <span>
             SWAHIVO<small>Logistics OS</small>
-          </span>
+          </span></>}
         </div>
 
         {line(0, LayoutDashboard, agent ? "Agent Dashboard" : "Dashboard")}
@@ -1295,6 +1300,7 @@ function Workspace({ firm, session, load, portal }) {
         {line(27, LocateFixed, "Live Tracking")}
         {line(26, Settings2, "Fleet Maintenance")}
         <h6>Finance</h6>
+        {account.canPaper && line(28,ReceiptText,"Document Center")}
         {line(25, ReceiptText, "Quotes & Pricing")}
         {line(18, CreditCard, "Invoices & Payments")}
         {line(7, ChartColumn, "Reports & Analytics")}
@@ -1936,7 +1942,7 @@ function Workspace({ firm, session, load, portal }) {
                     View All
                   </button>
                 </div>
-                <Geo
+                <Geo firm={firm} id={activeVehicle?.id}
                   gps={activeVehicle?.d?.gps}
                   from={activeVehicle?.d?.from}
                   to={activeVehicle?.d?.to}
@@ -2142,6 +2148,7 @@ function Workspace({ firm, session, load, portal }) {
               {!records(group).length && <p>No records yet.</p>}
             </section>
           )}
+          {page === 28 && account.canPaper && <DocumentCenter {...{firm,account,logo,data,finance}}/>}
           {page === 23 && (
             <section className="pad manage">
               <h3>{account.name}</h3>
@@ -2150,10 +2157,8 @@ function Workspace({ firm, session, load, portal }) {
               </p>
               <button onClick={() => route(8)}>Manage accounts</button>
               <button onClick={portal}>Customer dashboard</button>
-              <p>
-                Mapbox routing ·{" "}
-                {account.mapToken ? "Configured" : "Unavailable"}
-              </p>
+              {can("Billing") && <button onClick={()=>open("Workspace logo")}>Workspace logo</button>}
+              {account.admin && <p>Mapbox routing · {account.routing?"Configured":"Unavailable"}</p>}
             </section>
           )}
           {[13, 14, 18, 27].includes(page) && (
@@ -2175,7 +2180,7 @@ function Workspace({ firm, session, load, portal }) {
                 </label>
               )}
               {page === 27 && (
-                <Geo
+                <Geo firm={firm} id={activeVehicle?.id}
                   gps={activeVehicle?.d?.gps}
                   from={activeVehicle?.d?.from}
                   to={activeVehicle?.d?.to}
@@ -2781,7 +2786,9 @@ function Workspace({ firm, session, load, portal }) {
                   <small>{target.contact} · ID {target.id}</small>
                 </div>
               )}
-              {modal === "Manage account" && target && account.admin ? (
+              {modal === "Workspace logo" && can("Billing") ? (
+                <LogoPicker {...{firm,logo,manage,err,busy}}/>
+              ) : modal === "Manage account" && target && account.admin ? (
                 <div className="adminControls">
                   <p>{target.seats} users including invitations · {target.monthly} shipments this month</p>
                   <button onClick={()=>open("Edit account")}><Pencil/> Edit account</button>
@@ -2858,9 +2865,8 @@ function Workspace({ firm, session, load, portal }) {
               ) : modal === "Scan QR" ? (
                 <Scanner
                   found={(v) => {
-                    let a = data.find((s) => s.id === v);
                     v = String(v).trim().toUpperCase();
-                    a = data.find((s) => s.id === v);
+                    const a = data.find((s) => s.id === v);
                     let c = floors
                       .flatMap((f) =>
                         base.map(
@@ -2870,8 +2876,11 @@ function Workspace({ firm, session, load, portal }) {
                       )
                       .find((c) => location(c) === v);
                     show("");
-                    if (a) result(a);
+                    if (a) open("Package details",a);
                     else if (c) locate(c);
+                    else if(can("Receive") && /^[A-Z0-9_-]{1,40}$/.test(v) && !/^WH[0-9]{3}-F[0-9]{2}-A-/.test(v)){
+                      open("Receive package");setScanned(v);
+                    }
                     else {
                       tell("No matching package or box");
                       setTimeout(() => tell(""), 2800);
@@ -2880,7 +2889,7 @@ function Workspace({ firm, session, load, portal }) {
                 />
               ) : modal === "Customer invoice" && unit ? (
                 <>
-                  <h2>{account.name}</h2>
+                  {logoImage}<h2>{account.name}</h2>
                   <h3>Invoice · {unit.id}</h3>
                   {info(unit)}
                   <p>
@@ -2962,6 +2971,7 @@ function Workspace({ firm, session, load, portal }) {
               ) : modal === "Package details" && unit ? (
                 <>
                   {info(unit)}
+                  {account.canScan && <ScanLog key={unit.id} firm={firm} unit={unit} locked={account.locked}/>}
                   {actions(unit)}
                   {addon}
                   {unit.spot && (
@@ -2974,12 +2984,13 @@ function Workspace({ firm, session, load, portal }) {
               ) : modal === "Print label" && unit ? (
                 <>
                   <QRCodeSVG className="qr" value={unit.id} />
-                  <h2>Swahivo · {unit.id}</h2>
+                  {logoImage}<h2>{account.name} · {unit.id}</h2>
                   {info(unit)}
                   <button onClick={() => window.print()}>Print</button>
                 </>
               ) : (
                 <form onSubmit={submit}>
+                  {scanned && <p>New label · Review the package details before saving.</p>}
                   {modal === "Assign package" && pending.length > 0 && (
                     <label>
                       Package
@@ -3023,7 +3034,7 @@ function Workspace({ firm, session, load, portal }) {
                           name="id"
                           pattern="[-a-zA-Z0-9_]{1,40}"
                           defaultValue={
-                            "PKG-" + String(1001 + data.length).padStart(4, "0")
+                            scanned || "PKG-" + String(1001 + data.length).padStart(4, "0")
                           }
                         />
                       </label>
@@ -3123,6 +3134,8 @@ function Workspace({ firm, session, load, portal }) {
 }
 function Scanner({ found }) {
   const [err, setErr] = state("");
+  const latest=useRef(found);
+  latest.current=found;
   useEffect(() => {
     let off = false,
       stream,
@@ -3143,18 +3156,20 @@ function Scanner({ found }) {
         const c = document.createElement("canvas"),
           ctx = c.getContext("2d", { willReadFrequently: true });
         task = setInterval(() => {
-          if (!video.videoWidth) return;
-          c.width = video.videoWidth;
-          c.height = video.videoHeight;
+          if (off || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+          const scale=Math.min(1,1440/Math.max(video.videoWidth,video.videoHeight));
+          c.width = Math.round(video.videoWidth*scale);
+          c.height = Math.round(video.videoHeight*scale);
           ctx.drawImage(video, 0, 0);
           const hit = jsQR(
             ctx.getImageData(0, 0, c.width, c.height).data,
             c.width,
             c.height,
           );
-          if (hit) {
+          if (hit && hit.data.trim()) {
             clearInterval(task);
-            found(hit.data);
+            stream?.getTracks().forEach(x=>x.stop());
+            latest.current(hit.data);
           }
         }, 350);
       } catch {
@@ -3170,7 +3185,8 @@ function Scanner({ found }) {
   }, []);
   return (
     <>
-      <video id="scanner" playsInline muted style={{ width: "100%" }} />
+      <p>Scan a package to review its details or record a check. Scan a bin to open the shelf.</p>
+      <video id="scanner" playsInline muted autoPlay style={{ width: "100%",maxHeight:"40vh",display:err.startsWith("Camera unavailable")?"none":"block" }} />
       <p>{err}</p>
       <label>
         Scan a label image
@@ -3198,7 +3214,7 @@ function Scanner({ found }) {
                 canvas.height,
               );
               if (!code) throw Error();
-              found(code.data);
+              latest.current(code.data);
             } catch {
               setErr("No readable QR code. Try a clear photo or enter the ID.");
             } finally {
@@ -3222,34 +3238,13 @@ function Scanner({ found }) {
     </>
   );
 }
-const placeCache = new globalThis.Map();
-async function resolveTown(value, token) {
-  const v = value?.trim();
-  if (!v) return null;
-  if (/^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/.test(v)) {
-    const [lat, lng] = v.split(",").map(Number);
-    if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return [lng, lat];
-  }
-  if (placeCache.has(v)) return placeCache.get(v);
-  const res = await fetch(
-    "https://api.mapbox.com/geocoding/v5/mapbox.places/" +
-      encodeURIComponent(v) +
-      ".json?limit=1&access_token=" +
-      token,
-  );
-  if (!res.ok) throw Error("Mapbox geocoding " + res.status);
-  const p = (await res.json()).features[0]?.center;
-  if (!p) throw Error("Location not found");
-  placeCache.set(v, p);
-  return p;
-}
-function Geo({ gps, from, to }) {
+function Geo({ firm,id,gps,from,to }) {
   const ref = useRef(null),
     runtime = useRef<any>(null),
     [ready, init] = state(false),
     [label, setLabel] = state(""),
     [full, resize] = state(false);
-  const token = publicMap;
+
   useEffect(() => {
     let gone = false;
     async function start() {
@@ -3260,6 +3255,7 @@ function Geo({ gps, from, to }) {
         attributionControl: true,
         scrollWheelZoom: false,
       }).setView([-5.95, 37.1], 5);
+      map.attributionControl.setPrefix(false);
       L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19,
         attribution:
@@ -3302,28 +3298,10 @@ function Geo({ gps, from, to }) {
         drawPoint(point, "#0762eb", "Last reported position");
         map.setView([gps.lat, gps.lng], 13, { animate: false });
       } else map.setView([-5.95, 37.1], 5, { animate: false });
-      if (!token || !to || (!from && !point)) {
-        setLabel(!token && to ? "Mapbox unavailable" : "");
-        return;
-      }
+      if (!id || !to || (!from && !point)) {setLabel("");return;}
       setLabel("Finding road route…");
-      const [a, b] = await Promise.all([
-        point || resolveTown(from, token),
-        resolveTown(to, token),
-      ]);
-      if (off) return;
-      const res = await fetch(
-        "https://api.mapbox.com/directions/v5/mapbox/driving/" +
-          a.join(",") +
-          ";" +
-          b.join(",") +
-          "?overview=full&geometries=geojson&access_token=" +
-          token,
-        { signal: controller.signal },
-      );
-      if (!res.ok) throw Error("Mapbox Directions " + res.status);
-      const route = (await res.json()).routes?.[0];
-      if (off) return;
+      const {a,b,route}=await request(firm,{action:"Road",id});
+      if(off)return;
       if (!route?.geometry?.coordinates?.length)
         throw Error("No road route available");
       routes.clearLayers();
@@ -3339,26 +3317,19 @@ function Geo({ gps, from, to }) {
         animate: false,
       });
       setLabel(
-        "Mapbox · " +
+        "Road · " +
           (route.distance / 1000).toFixed(1) +
           " km · " +
           Math.round(route.duration / 60) +
           " min",
       );
     }
-    draw().catch((e) => {
-      if (!off)
-        setLabel(
-          e.message === "Failed to fetch"
-            ? "Mapbox connection unavailable"
-            : e.message,
-        );
-    });
+    draw().catch(()=>{if(!off)setLabel("Road route unavailable");});
     return () => {
       off = true;
       controller.abort();
     };
-  }, [ready, from, to, token, gps?.lat, gps?.lng]);
+  }, [ready, from, to, id, firm, gps?.lat, gps?.lng]);
   return (
     <div className={"routePanel" + (full ? " fullscreen" : "")}>
       <div className="roadmap" ref={ref} />
@@ -3417,7 +3388,7 @@ function Portal({ session, back, load }) {
               ))}
               {a.detail.proof && <p>Delivery proof · {a.detail.proof}</p>}
               {a.detail.gps && (
-                <Geo gps={a.detail.gps} from={a.detail.from} to={a.detail.to} />
+                <Geo firm={a.firm} id={a.id} gps={a.detail.gps} from={a.detail.from} to={a.detail.to} />
               )}
               {a.detail.charge && (
                 <p>
@@ -3548,4 +3519,401 @@ function Trend({ rows, days }) {
       </svg>
     </>
   );
+}
+
+function LogoPicker({firm,logo,manage,err,busy}) {
+  const [image,setImage]=state(""),[problem,warn]=state(""),[working,setWorking]=state(false);
+  const [result,report]=state("");
+  return <div className="logoPicker">
+    {(image||logo) && <img className="businessLogo" alt="Logo preview" src={image||logo}/>}
+    <p>Use a PNG, JPEG or WebP up to 5 MB. Your logo appears in this workspace and on customer documents.</p>
+    <input aria-label="Choose logo" type="file" accept="image/png,image/jpeg,image/webp" disabled={busy||working} onChange={async e=>{
+      const file=e.currentTarget.files?.[0];setImage("");warn("");report("");
+      if(!file)return;
+      if(file.size>5242880 || !["image/png","image/jpeg","image/webp"].includes(file.type))return warn("Choose a supported image under 5 MB.");
+      setWorking(true);
+      try{
+        const pic=await createImageBitmap(file);
+        const canvas=document.createElement("canvas");
+        let scale=Math.min(1,720/pic.width,360/pic.height),url="";
+        do{
+          canvas.width=Math.max(1,Math.floor(pic.width*scale));canvas.height=Math.max(1,Math.floor(pic.height*scale));
+          canvas.getContext("2d").drawImage(pic,0,0,canvas.width,canvas.height);
+          url=canvas.toDataURL("image/png");scale*=0.8;
+        }while(url.length>470000);
+        pic.close();setImage(url);
+      }catch{warn("This image could not be opened.");}finally{setWorking(false);}
+    }}/>
+    {result&&<p role="status">{result}</p>}
+    {(problem||err)&&<p role="alert">{problem||err}</p>}
+    <div className="actions">
+      <button className="primary" disabled={!image||busy||working} onClick={()=>manage("Logo",{image:image.split(",")[1]})}>Save logo</button>
+      <button disabled={busy||working||!image} onClick={async()=>{
+        setWorking(true);warn("");report("");
+        try{await request(firm,{action:"Logo",previewOnly:true,image:image.split(",")[1]});report("Upload verified. Your current logo is unchanged.");}
+        catch{warn("Upload failed. Please try again.");}finally{setWorking(false);}
+      }}>Test upload</button>
+      {logo && <button disabled={busy||working} onClick={()=>{if(confirm("Remove this workspace logo?"))manage("Logo",{image:""})}}>Remove logo</button>}
+    </div>
+  </div>
+}
+function ScanLog({firm,unit,locked}) {
+  const [entries,setEntries]=state([]),[message,say]=state(""),[busy,wait]=state(false);
+  async function reload(){
+    setEntries(await request(firm,{action:"ScanHistory",id:unit.id}));
+  }
+  useEffect(()=>{reload().catch(()=>say("Could not load scan history."));},[firm,unit.id]);
+  return <div className="scanLog">
+    <h3>Package checks</h3>
+    {!locked && <form onSubmit={async e=>{
+      e.preventDefault();const form=e.currentTarget;
+      const fields=new FormData(form);
+      wait(true);say("");
+      try{
+        await request(firm,{action:"ScanNote",id:unit.id,history:unit.history,note:fields.get("condition")+" · "+String(fields.get("note")).trim()});
+        form.reset();say("Check saved");await reload();
+      }catch(e){say(e.message);}finally{wait(false);}
+    }}>
+      <select name="condition" aria-label="Check type"><option>Verified</option><option>Condition</option><option>Damage</option><option>Count</option><option>Handover</option></select>
+      <input name="note" aria-label="Check notes" placeholder="Record quantity, condition or location" required pattern=".*\S.*" maxLength={460}/>
+      <button className="primary" disabled={busy}>Record check</button>
+    </form>}
+    {message && <p role="status">{message}</p>}
+    {entries.length>0 && <details open><summary>Recent checks ({entries.length})</summary>
+      {entries.map((entry,i)=><p key={i}>{entry.note}<small>{fmt(entry.stamp)} · {entry.actor}</small></p>)}
+    </details>}
+  </div>
+}
+
+function DocumentCenter({firm,account,logo,data,finance}){
+  const [doc,edit]=state<any>(null),[list,store]=state<any[]>([]),[busy,wait]=state(false),[err,warn]=state("");
+  async function exportDoc(print=false){
+    wait(true);warn("");
+    try{await outputPages(doc.number,logo,print);}
+    catch{warn("Export could not finish. Check your logo and connection, then try again.");}
+    finally{wait(false);}
+  }
+  const catalog=papers.filter(x=>finance||x.cargo);
+  const paper=catalog.find(x=>x.name===doc?.kind);
+  const tier=account.tier||1;
+  const eligible=x=>x.tier<=tier && !account.locked;
+  const plan=x=>Object.keys(plans)[x.tier-1];
+  const today=()=>new Date(Date.now()+10800000).toISOString().slice(0,10);
+  const line=()=>({text:"",rate:0,qty:1});
+  const patch=values=>edit({...doc,...values});
+  const updateLine=(i,values)=>patch({lines:doc.lines.map((l,j)=>i===j?{...l,...values}:l)});
+  const brand={company:account.name,contact:account.documentContact};
+  async function reload(){store(await request(firm,{action:"DocumentList"}));}
+  useEffect(()=>{reload().catch(()=>warn("Document history unavailable."));},[firm]);
+  function create(x){
+    warn("");edit({...brand,kind:x.name,style:"Minimal",title:"",client:"",address:"",date:today(),due:"",reference:"",
+      notes:x.name.includes("proposal")?"Objectives\n\nScope of work\n\nDeliverables and timeline\n\nNext steps\n":"",
+      terms:"",signer:"",lines:[line()],shipping:0,tax:0});
+  }
+  async function run(body){
+    wait(true);warn("");
+    try{const saved=await request(firm,body);edit(saved);if(body.action==="SaveDocument")await reload();}
+    catch(e){warn(e.message);}finally{wait(false);}
+  }
+  const field=(key,label,limit=120,type="text",required=false)=><label>{label}
+    <input type={type} maxLength={limit} required={required} value={doc[key]} min={type==="number"?0:key==="due"?doc.date:undefined} max={key==="tax"?100:undefined} step={key==="tax"?"0.01":undefined}
+      onChange={e=>patch({[key]:type==="number"?+e.target.value:e.target.value})}/></label>;
+  return <div className="docHub">
+    {err&&<p role="alert" className="notice">{err}</p>}
+    {!doc ? <>
+      <section className="pad">
+        <div className="plansHead"><h3>New document</h3><span className="blue">{account.effective} · {catalog.filter(eligible).length} available</span></div>
+        <div className="paperChoices">
+          {catalog.map(x=><button key={x.code} disabled={busy||!eligible(x)} onClick={()=>create(x)}>
+            <span className={"miniPage mini"+x.tier}>{x.code}</span>
+            <span>{x.name}<small>{eligible(x)?"Create document":account.locked?"Read only":plan(x)+" plan"}</small></span>
+          </button>)}
+        </div>
+      </section>
+      <section className="pad">
+        <h3>Saved documents</h3>
+        {list.length===0 && <p>Saved copies will appear here for review and printing.</p>}
+        {list.map(d=><button key={d.number} className="event" disabled={busy} onClick={()=>run({action:"Document",number:d.number})}>
+          <ReceiptText/><span><b>{d.kind} · {d.number}</b><small>{d.style} · {fmt(d.created)}</small></span><ArrowRight/>
+        </button>)}
+      </section>
+    </> : <>
+      <div className="docActions">
+        <button disabled={busy} onClick={()=>{if(doc.number||confirm("Discard this unsaved document?")){edit(null);warn("");}}}>All documents</button>
+        {doc.number && <>
+          {paper && eligible(paper) && <button onClick={()=>edit({...doc,...brand,number:"",date:today(),due:"",style:designs.find(x=>x.name===doc.style)?.tier<=tier?doc.style:"Minimal"})}>Edit a copy</button>}
+          <button disabled={busy} onClick={()=>exportDoc(true)}><Printer/>Print</button>
+          <button disabled={busy} className="primary" onClick={()=>exportDoc()}><Download/>Download PDF</button>
+        </>}
+      </div>
+      <div className={"docDesk"+(doc.number?" issued":"")}>
+        {!doc.number && paper && <form className="paperEditor" onSubmit={e=>{e.preventDefault();run({action:"SaveDocument",doc});}}>
+          <h3>{doc.kind}</h3>
+          <label>Design<select value={doc.style} onChange={e=>patch({style:e.target.value})}>
+            {designs.map(x=><option key={x.name} value={x.name} disabled={!eligible(x)}>{x.name}{eligible(x)?"":" · "+plan(x)}</option>)}
+          </select></label>
+          <label>Fill from shipment<select defaultValue="" onChange={e=>{
+            const a=data.find(x=>x.id===e.target.value);
+            if(a)patch({client:a.customer,address:a.d?.to||"",reference:paper.code==="RC"?a.d?.paid||"":a.id,lines:[{text:a.product+" · "+a.id,qty:paper.cargo?a.d?.qty||1:1,rate:paper.cargo?0:a.d?.charge||0}]});
+          }}><option value="">Manual entry</option>{data.map(a=><option key={a.id} value={a.id}>{a.id} · {a.customer}</option>)}</select></label>
+          {field("client","Customer / recipient",120,"text",true)}
+          {field("address","Customer address",240)}
+          <div className="paperPair">{field("date","Issue date",10,"date",true)}{!paper.cargo&&paper.code!=="RC"&&field("due",paper.code==="INV"?"Due date":"Valid until",10,"date")}</div>
+          {field("reference",paper.code==="RC"?"Payment reference":"Reference / shipment",120,"text",paper.code==="RC")}
+          {field("title","Subject",100)}
+          <label>{doc.kind.includes("proposal")?"Proposal details":"Instructions / notes"}
+            <textarea rows={4} placeholder={paper.hint} maxLength={4000} value={doc.notes} onChange={e=>patch({notes:e.target.value})}/></label>
+          {doc.lines.map((l,i)=><div className="editorLine" key={i}>
+            <label>Item {i+1}<input required value={l.text} maxLength={200} placeholder="Description" onChange={e=>updateLine(i,{text:e.target.value})}/></label>
+            <div className="paperPair">
+              <label>Quantity<input type="number" required min="0.001" max="1000000" step="0.001" value={l.qty||""} onChange={e=>updateLine(i,{qty:+e.target.value})}/></label>
+              {!paper.cargo&&<label>Rate (TZS)<input required type="number" min="0" max="1000000000000" value={l.rate} onChange={e=>updateLine(i,{rate:+e.target.value})}/></label>}
+              {doc.lines.length>1&&<button type="button" aria-label={"Remove item "+(i+1)} onClick={()=>patch({lines:doc.lines.filter((_,j)=>i!==j)})}><X/></button>}
+            </div>
+          </div>)}
+          <button type="button" disabled={doc.lines.length>=40} onClick={()=>patch({lines:[...doc.lines,line()]})}><Plus/> Add item</button>
+          {!paper.cargo&&<div className="paperPair">{field("tax","Tax (%)",10,"number")}{field("shipping","Shipping (TZS)",10,"number")}</div>}
+          <label>Terms / payment details<textarea rows={3} maxLength={1000} value={doc.terms} onChange={e=>patch({terms:e.target.value})}/></label>
+          {field("signer","Authorized by",100)}
+          {paper.code==="RC"&&<label className="acknowledge"><input type="checkbox" required/> I confirm payment was received. This receipt does not settle an invoice automatically.</label>}
+          {err&&<p role="alert">{err}</p>}
+          <button className="primary wide" disabled={busy||!eligible(paper)}>Save {doc.kind.toLowerCase()}</button>
+        </form>}
+        <Paper doc={doc} logo={logo}/>
+      </div>
+    </>}
+  </div>
+}
+// A single A4 coordinate system for the interactive preview, printing and PDF.
+function Paper({doc:d,logo}){
+  const k=designs.findIndex(x=>x.name===d.style), wave=k===3, teal=k===4, navy=k===5;
+  const ink=wave?"#112f61":teal?"#007f91":navy?"#1e305a":"#25282c";
+  const font=wave?"Georgia,serif":"Arial,sans-serif";
+  const cargo=papers.find(x=>x.name===d.kind)?.cargo;
+  const cash=n=>n.toLocaleString("en-US");
+  const sum=totals(d), pages=[], margin=wave?44:navy?60:65, right=595-margin;
+  const width=right-margin, limit=wave?763:navy?786:786;
+  let nodes=[], y=0;
+  function put(el){nodes.push(<g key={nodes.length}>{el}</g>);}
+  function text(value,x,y,size=11,bold=false,align="start",color="#31343b",spacing=0,max=width){
+    if(!value)return;
+    const estimated=Array.from(String(value)).reduce((w,c)=>w+(/[MW@%]/.test(c)?.92:/[il I.,]/.test(c)?.32:/[A-Z]/.test(c)?.74:/[^\x00-\x7F]/.test(c)?1:.59)*size+spacing,0);
+    put(<text x={x} y={y} fill={color} textAnchor={align} fontWeight={bold?700:400} fontSize={size} fontFamily={font} letterSpacing={spacing}
+      {...(estimated>max?{textLength:max,lengthAdjust:"spacingAndGlyphs"}:{})}>{value}</text>);
+  }
+  function rect(x,y,w,h,fill,rx=0){put(<rect x={x} y={y} width={w} height={h} rx={rx} fill={fill}/>);}
+  function rule(x,end,y,color="#bbc1c7"){put(<path d={"M"+x+" "+y+"H"+end} stroke={color} strokeWidth=".8"/>);}
+  function wrap(value,n){
+    if(!value)return [];
+    return String(value).split(/\r?\n/).flatMap(p=>{
+      const rows=[];let row="";
+      for(const word of p.split(/\s+/)){
+        if(row && row.length+1+word.length>n){rows.push(row);row="";}
+        let chars=Array.from(word);
+        while(chars.length>n)rows.push(chars.splice(0,n).join(""));
+        row+=(row?" ":"")+chars.join("");
+      }
+      return [...rows,row];
+    });
+  }
+  function mark(x,top,w=102,h=50){
+    if(!logo)return;
+    if(teal||navy)rect(x-4,top-4,w+8,h+8,"white",5);
+    put(<image href={logo} x={x} y={top} width={w} height={h} preserveAspectRatio="xMidYMid meet"/>);
+  }
+  function start(first=false){
+    nodes=[];pages.push(nodes);
+    rect(0,0,595,842,navy?ink:"white");
+    if(wave)put(<>
+      <defs><linearGradient id={"tide"+pages.length}><stop stopColor="#102653"/><stop offset=".52" stopColor="#045ca9"/><stop offset="1" stopColor="#102653"/></linearGradient></defs>
+      <path fill={"url(#tide"+pages.length+")"} d="M0 0H595V50C372 93 181 -40 0 108ZM0 802C254 738 420 906 595 743V842H0Z"/>
+    </>);
+    if(teal||navy){
+      rect(0,0,595,first?(navy?310:182):94,ink);
+      rect(0,813,595,29,ink);
+      put(<g fill="none" stroke="#fff" opacity=".11" strokeWidth="18"><circle cx="32" cy="160" r="52"/><circle cx="556" cy="-9" r="87"/><circle cx="452" cy="855" r="48"/><circle cx="72" cy="852" r="30"/></g>);
+      if(navy)rect(33,first?294:93,529,first?503:704,"#fff",24);
+    }
+    if(!first){
+      y=wave?125:teal||navy?60:65;
+      text(d.kind,margin,y,17,true,"start",teal||navy?"white":ink,0,270);
+      text(d.number||"Draft",right,y,11,true,"end",teal||navy?"white":ink,0,150);
+      y+=teal||navy?69:32;
+    }
+  }
+  start(true);
+  const label=d.kind.toUpperCase(), short=label.length<=10;
+  const caption=d.kind.includes("proposal")?"PREPARED FOR":d.kind==="Receipt"?"RECEIVED FROM":"ISSUED TO";
+  const number=d.number||"Draft";
+  if(navy){
+    mark(251,19,93,43);
+    text(d.company,297,84,13,true,"middle","white");
+    rule(94,short?185:121,120,"white");rule(short?410:474,501,120,"white");
+    text(label,297,131,short?34:24,true,"middle","white",1,short?205:339);
+    text(number+"   /   "+(d.date||""),297,155,10,false,"middle","white");
+    y=186;
+  }else if(teal){
+    text(d.company,margin,62,15,true,"start","white",0,208);
+    wrap(d.contact,33).slice(0,5).forEach((v,i)=>text(v,margin,84+i*14,10,false,"start","white",0,210));
+    mark(right-100,24,100,55);
+    text(label,right,139,short?36:23,true,"end","white",0,246);
+    y=220;
+  }else if(wave){
+    mark(right-110,86,110,54);
+    text(d.company,right,157,13,true,"end",ink,0,210);
+    text(label,margin,152,short?25:19,false,"start","#111",0,263);
+    text(number+"    /    "+(d.date||""),margin,174,11,false,"start",ink,0,250);
+    y=224;
+  }else{
+    if(k===0||k===2){
+      const left=k===0;
+      text(label,left?margin:right,149,short?32:22,false,left?"start":"end",ink,5,short?224:360);
+      rule(left?margin+(short?235:370):margin,left?right:right-(short?235:370),138,"#777");
+      mark(left?right-105:margin,44,105,55);
+    }else{
+      text(label,margin,143,short?32:24,true,"start",ink,3,330);
+      mark(right-111,67,111,94);
+    }
+    y=205;
+  }
+  const customer=[d.client||"Customer",...wrap(d.address,33)];
+  const seller=[d.company,...wrap(d.contact,33)];
+  const dates=[number,d.date&&"Issued    "+d.date,d.due&&(d.kind==="Invoice"?"Due    ":"Valid until    ")+d.due,...wrap(d.reference&&"Ref. "+d.reference,30)].filter(Boolean);
+  const block=(lines,left,top,white=false)=>{
+    lines.forEach((v,i)=>text(v,left?margin:right,top+i*15,10.7,i===0,left?"start":"end",white?"white":"#31343b",0,width/2-10));
+  };
+  if(navy){
+    block(["SELLER",d.company,...wrap(d.contact,33).slice(0,4)],true,y,true);
+    block(["BUYER",...customer.slice(0,5)],false,y,true);
+    y=314;
+    const extra=[...wrap(d.contact,33).slice(4),...customer.slice(5),...dates.slice(2)];
+    extra.forEach(v=>{text(v,margin,y,10);y+=14;});
+    text(cargo?"Shipment details":"Goods and price details",297,y+9,11,true,"middle",ink);
+    y+=24;
+  }else{
+    const left=teal?dates:[wave?"BILL TO":caption,...customer,...(!wave?["","ISSUED BY",...seller]:[])];
+    const other=teal?["BUYER",...customer,...wrap(d.contact,33).slice(5)]:wave?["CONTACT INFORMATION",...seller.slice(1),...dates.slice(2)]:dates;
+    block(left,true,y);block(other,false,y);
+    y+=Math.max(left.length,other.length)*15+23;
+    if(teal){text(cargo?"Shipment details":"Goods and price details",margin,y,12,true,"start",ink);rule(230,right,y-4,ink);y+=18;}
+  }
+  function space(h){if(y+h>limit)start();}
+  function paragraph(v,bold=false){
+    const lines=wrap(v,bold?45:69);
+    lines.forEach(row=>{space(19);text(row,margin,y+13,bold?14:11,bold,"start",bold?ink:"#303641");y+=17;});
+    if(lines.length)y+=12;
+  }
+  paragraph(d.title,true);paragraph(d.notes);
+  function head(){
+    if(wave||navy)rect(margin,y,width,29,ink);
+    const color=wave||navy?"white":ink;
+    const column=(v,x,w)=>text(v,x,y+19,10,true,"end",color,wave?1:0,w);
+    text(wave?"ITEM     DESCRIPTION":"DESCRIPTION",margin+7,y+19,10,true,"start",color,wave?1:.5,185);
+    column("QTY",right-(cargo?8:202),56);
+    if(!cargo){column("RATE",right-114,82);column("AMOUNT",right-8,100);}
+    y+=29;rule(margin,right,y,ink);
+  }
+  const totalHeight=cargo?0:d.shipping?113:93;
+  d.lines.forEach((l,i)=>{
+    const lines=wrap(l.text||"Item "+(i+1),cargo?56:wave?29:30),h=Math.max(28,lines.length*14+13);
+    const reserve=h+(i===d.lines.length-1?totalHeight:0);
+    if(i===0||y+reserve>limit){space(reserve+29);head();}
+    if(wave)text(String(i+1),margin+9,y+20,10);
+    const dx=wave?41:7;
+    lines.forEach((v,j)=>text(v,margin+dx,y+19+14*j,10.8,false,"start","#2d3239",0,width-dx-(cargo?88:265)));
+    text(cash(l.qty),right-(cargo?8:202),y+20,10.5,false,"end",ink,0,58);
+    if(!cargo){
+      text(cash(l.rate),right-114,y+20,10.5,false,"end",ink,0,82);
+      text(cash(Math.round(l.rate*l.qty)),right-8,y+20,10.5,false,"end",ink,0,100);
+    }
+    y+=h;rule(margin,right,y);
+  });
+  if(!cargo){
+    y+=8;
+    const pairs=[["Subtotal",cash(sum.subtotal)],["Tax ("+d.tax+"%)",cash(sum.tax)]];
+    if(d.shipping)pairs.push(["Shipping",cash(d.shipping)]);
+    pairs.forEach(([a,b])=>{text(a,right-195,y+15,10);text(b,right-8,y+15,10,false,"end",ink,0,111);y+=20;});
+    if(wave||navy||teal)rect(right-207,y+4,207,30,teal?"#d4f7fa":ink);
+    else rule(right-205,right,y+4,ink);
+    const color=wave||navy?"white":ink;
+    text(d.kind==="Receipt"?"RECEIVED":d.kind.includes("proposal")?"BUDGET":"TOTAL",right-196,y+24,10,true,"start",color);
+    text(money(sum.total),right-8,y+24,12,true,"end",color,0,132);
+    y+=42;
+  }
+  const terms=wrap(d.terms,37);
+  if(terms.length>8){paragraph("Terms & details",true);paragraph(d.terms);}
+  const endHeight=Math.max(79,terms.length<=8?terms.length*14+34:70)+(cargo?30:0);
+  space(endHeight);
+  y=Math.max(y,limit-endHeight-16);
+  if(terms.length&&terms.length<=8){
+    text("TERMS & DETAILS",margin,y+19,10,true,"start",ink,1);
+    terms.forEach((v,i)=>text(v,margin,y+37+14*i,10,false,"start",ink,0,235));
+  }
+  if(!wave||d.signer||cargo){
+    text(d.signer,right-85,y+38,14,false,"middle",ink,0,160);
+    rule(right-170,right,y+46,ink);text("AUTHORIZED SIGNATURE",right-85,y+61,9,false,"middle",ink);
+  }
+  if(cargo)text("Received by __________________________      Date __________________",margin,y+endHeight-5,10);
+  return <div className="sheetDesign">{pages.map((page,i)=><svg key={i} className="printPage" xmlns="http://www.w3.org/2000/svg" width="595" height="842" viewBox="0 0 595 842" role="img" aria-label={d.kind+" · "+(i+1)}>
+    <title>{d.kind+" · "+d.client}</title>{page}
+    {pages.length>1&&<text x="297" y="824" textAnchor="middle" fontSize="10" fill={navy||teal||wave?"white":ink}>{i+1} / {pages.length}</text>}
+  </svg>)}</div>;
+}
+
+// Package high-resolution JPEG pages without sending customer data to a converter.
+function pdfBytes(images:Uint8Array[]){
+  const parts:Uint8Array[]=[], offsets=[0], encoder=new TextEncoder();
+  let cursor=0;
+  const push=(b:Uint8Array)=>{parts.push(b);cursor+=b.length;};
+  const emit=(s:string)=>push(encoder.encode(s));
+  function obj(n,contents){offsets[n]=cursor;emit(n+" 0 obj\n"+contents+"\n");}
+  emit("%PDF-1.4\n");
+  obj(1,"<< /Type /Catalog /Pages 2 0 R >>\nendobj");
+  obj(2,"<< /Type /Pages /Count "+images.length+" /Kids ["+images.map((_,i)=>(3+i*3)+" 0 R").join(" ")+"] >>\nendobj");
+  images.forEach((jpeg,i)=>{
+    const n=3+i*3;
+    obj(n,"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /P "+(n+1)+" 0 R >> >> /Contents "+(n+2)+" 0 R >>\nendobj");
+    obj(n+1,"<< /Type /XObject /Subtype /Image /Width 1785 /Height 2526 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+jpeg.length+" >>\nstream");
+    push(jpeg);emit("\nendstream\nendobj\n");
+    const instructions="q 595 0 0 842 0 0 cm /P Do Q\n";
+    obj(n+2,"<< /Length "+instructions.length+" >>\nstream\n"+instructions+"endstream\nendobj");
+  });
+  const xref=cursor;
+  emit("xref\n0 "+offsets.length+"\n0000000000 65535 f \n");
+  for(const pos of offsets.slice(1))emit(String(pos).padStart(10,"0")+" 00000 n \n");
+  emit("trailer\n<< /Size "+offsets.length+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n");
+  return new Blob(parts,{type:"application/pdf"});
+}
+async function outputPages(name,logo,print){
+  const pages=Array.from(document.querySelectorAll<SVGSVGElement>(".sheetDesign .printPage"));
+  if(!pages.length)throw Error();
+  let encoded="";
+  if(logo){
+    const response=await fetch(logo,{cache:"no-store"});
+    if(!response.ok || !response.headers.get("content-type")?.startsWith("image/png"))throw Error();
+    const blob=await response.blob();
+    encoded=await new Promise<string>((resolve,reject)=>{
+      const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=reject;r.readAsDataURL(blob);
+    });
+    const test=new Image();test.src=encoded;await test.decode();
+  }
+  if(print){await document.fonts.ready;window.print();return;}
+  const images=[];
+  for(const page of pages){
+    const clone=page.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute("width","1785");clone.setAttribute("height","2526");
+    clone.querySelectorAll("image").forEach(el=>el.setAttribute("href",encoded));
+    const svg=new XMLSerializer().serializeToString(clone);
+    const source=URL.createObjectURL(new Blob([svg],{type:"image/svg+xml;charset=utf-8"}));
+    try{
+      const img=new Image();img.src=source;await img.decode();
+      const canvas=document.createElement("canvas");canvas.width=1785;canvas.height=2526;
+      canvas.getContext("2d").drawImage(img,0,0);
+      const jpeg=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(),"image/jpeg",.96));
+      images.push(new Uint8Array(await jpeg.arrayBuffer()));canvas.width=0;
+    }finally{URL.revokeObjectURL(source);}
+  }
+  const a=document.createElement("a");a.href=URL.createObjectURL(pdfBytes(images));
+  a.download=name+".pdf";document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000);
 }

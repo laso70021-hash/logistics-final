@@ -1,10 +1,10 @@
 const requireHere=require('module').createRequire(process.cwd()+'/package.json'),ts=requireHere('typescript'),react=requireHere('react'),render=requireHere('react-dom/server').renderToStaticMarkup,fs=require('fs'),assert=require('assert')
 function load(path){
-let source=fs.readFileSync(path,'utf8').replace('export default function App','export {Workspace};function App')
+let source=fs.readFileSync(path,'utf8').replace('export default function App','export {Workspace,Paper,DocumentCenter,ScanLog};function App')
 let code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
 let out={};new Function('exports','require',code)(out,p=>p==='./plans'?load('app/plans.ts'):p==='react'?{...react,useState:v=>[idx in values?values[idx++]:more(v),()=>{}]}:requireHere(p));return out}
 let idx,values;function more(v){idx++;return v}
-let {Workspace}=load('app/page.tsx')
+let {Workspace,Paper,DocumentCenter,ScanLog}=load('app/page.tsx')
 let account={email:'a@example.com',me:'Owner',admin:true,effective:'Agent',members:[],audit:[],quotes:[],queue:[],bills:[],used:0,cap:30,limit:3,until:Date.now(),name:'Warehouse'}
 let data=[{id:'PKG-1001',customer:'Test',status:'In storage',spot:'R01-B01',history:'[]',created:Date.now(),weight:5}]
 for(let page=0;page<28;page++){
@@ -44,3 +44,18 @@ for(const kind of ['Company','Agent']){
  }
 }
 console.log('16 Super Admin directory and dialog renders passed')
+const {papers,designs}=load('app/plans.ts')
+for(const paper of papers) for(const design of designs){
+ const doc={kind:paper.name,style:design.name,client:'Client 1',company:'Business',lines:[{text:'Freight',qty:3,rate:2000}],tax:10,shipping:400}
+ const view=render(react.createElement(Paper,{doc,logo:'/example.png'}))
+ assert(view.includes('example.png')&&view.includes(paper.name)&&view.includes('Client 1'))
+ assert.equal(view.includes('TZS 7,000'),!paper.cargo)
+}
+idx=0;values=[]
+const documentList=render(react.createElement(DocumentCenter,{account:{tier:2,effective:'Starter'},firm:'test',data:[],finance:true}))
+assert(documentList.includes('Proforma invoice')&&documentList.includes('Marketing proposal'))
+idx=0;values=[{...account,admin:false,logo:'demo',canPaper:true},'','',data,23]
+const settings=render(react.createElement(Workspace,{session:{accounts:[],invites:[]},firm:'branded'}))
+assert(!/Mapbox|SWAHIVO|Cloudflare|Leaflet|SQLite/.test(settings))
+assert(settings.includes('businessLogo')&&settings.includes('Document Center'))
+console.log('84 design combinations, document library and subscriber branding verified')

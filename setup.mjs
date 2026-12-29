@@ -1,6 +1,8 @@
 import {mkdirSync,copyFileSync,existsSync,writeFileSync} from 'node:fs'
 import {dirname} from 'node:path'
 const files={
+  "tests__print.cjs": "tests/print.cjs",
+  "drizzle__0006_documents.sql": "drizzle/0006_documents.sql",
   "drizzle__0005_account_profile.sql": "drizzle/0005_account_profile.sql",
   "drizzle__0004_bin_cards.sql": "drizzle/0004_bin_cards.sql",
   "app__api__store__route.ts": "app/api/store/route.ts",
@@ -37,4 +39,4 @@ for (const [source,target] of Object.entries(files)) {
   if(!existsSync(target))copyFileSync(source,target)
 }
 mkdirSync('.openai',{recursive:true})
-if(!existsSync('.openai/hosting.json'))writeFileSync('.openai/hosting.json','{"project_id":"REPLACE_WITH_SITE_ID","d1":"DB"}')
+if(!existsSync('.openai/hosting.json'))writeFileSync('.openai/hosting.json','{"project_id":"REPLACE_WITH_SITE_ID","d1":"DB","r2":"BUCKET"}')

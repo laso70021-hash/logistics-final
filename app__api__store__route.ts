@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { validLayout, plans, permissions } from "../../plans";
+import { validLayout, plans, permissions, papers, designs, totals } from "../../plans";
 const reply = (data, status = 200) =>
   Response.json(data, {
     status,
@@ -28,7 +28,7 @@ async function handle(req: Request) {
       ?.trim()
       .toLowerCase();
   if (!uid || !email)
-    return fail("Sign in with your approved ChatGPT account.", 401);
+    return fail("Sign in with your approved account.", 401);
   const db = (env as any).DB,
     s = (sql, ...args) =>
       args.length ? db.prepare(sql).bind(...args) : db.prepare(sql);
@@ -148,6 +148,35 @@ async function handle(req: Request) {
       ),
     });
   }
+  if(action==="Road"){
+    const token=(env as any).MAPBOX_PUBLIC_TOKEN;
+    if(!token)return fail("Routing unavailable.");
+    const workspace=await one("SELECT owner,state FROM firms WHERE id=?",firm);
+    if(workspace?.state!=="Active")return deny();
+    const shipment=firm==="main"?await one("SELECT detail FROM parcels WHERE id=?",id):await one("SELECT detail FROM stock WHERE firm=? AND id=?",firm,id);
+    if(!shipment)return deny();
+    const d=JSON.parse(shipment.detail);
+    if(workspace.owner!==uid && d.client!==email){
+      const seats=await one("SELECT f.plan,q.seats FROM firms f LEFT JOIN quotes q ON f.id=q.firm WHERE f.id=?",firm);
+      const member=await one("SELECT role FROM (SELECT role,uid FROM staff WHERE firm=? ORDER BY rowid LIMIT ?) WHERE uid=?",firm,(seats.plan==="Enterprise"?seats.seats:plans[seats.plan].seats)-1,uid);
+      if(!member || (member.role==="Driver" && d.driver!==email))return deny();
+    }
+    const locate=async v=>{
+      if(!v)return null;
+      if(/^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/.test(v)){
+        const [lat,lng]=v.split(",").map(Number);
+        if(Math.abs(lat)<=90&&Math.abs(lng)<=180)return [lng,lat];
+      }
+      const res=await fetch("https://api.mapbox.com/geocoding/v5/mapbox.places/"+encodeURIComponent(v)+".json?limit=1&access_token="+encodeURIComponent(token));
+      return res.ok?(await res.json()).features?.[0]?.center:null;
+    };
+    const [a,b]=await Promise.all([d.gps?[d.gps.lng,d.gps.lat]:locate(d.from),locate(d.to)]);
+    if(!a||!b)return fail("Route endpoints unavailable.");
+    const res=await fetch("https://api.mapbox.com/directions/v5/mapbox/driving/"+a.join(",")+";"+b.join(",")+"?overview=full&geometries=geojson&access_token="+encodeURIComponent(token));
+    const route=res.ok?(await res.json()).routes?.[0]:null;
+    if(!route)return fail("Road route unavailable.");
+    return reply({a,b,route:{geometry:route.geometry,distance:route.distance,duration:route.duration}});
+  }
   if (action === "Service") {
     const company = await one(
       "SELECT id FROM firms WHERE id=? AND state='Active'",
@@ -190,7 +219,7 @@ async function handle(req: Request) {
       email,
     );
     return reply({
-      mapToken: (env as any).MAPBOX_PUBLIC_TOKEN,
+
       accounts,
       invites,
       email,
@@ -210,7 +239,7 @@ async function handle(req: Request) {
             from: d.from,
             proof: d.proof,
             charge: d.charge,
-            paid: d.paid,
+            paid: !!d.paid,
             gps: d.gps,
           },
         };
@@ -353,6 +382,84 @@ async function handle(req: Request) {
   const lead =
     can("Team") || me === "Branch Manager" || me === "Warehouse Manager";
   const finance = can("Finance") || can("Team");
+  const staffName=actor=>lead ? actor : actor===email ? "You" : "Staff";
+  const publicHistory=raw=>lead ? raw : JSON.stringify(JSON.parse(raw).map(entry=>({...entry,actor:staffName(entry.actor)})));
+  const logoKey = "workspace/"+firm+"/logo.png";
+  if (!write && new URL(req.url).searchParams.has("logo")) {
+    if (!f.logo) return fail("No logo.",404);
+    const image=await (env as any).BUCKET.get(logoKey);
+    return image ? new Response(image.body,{headers:{"Content-Type":"image/png","X-Content-Type-Options":"nosniff","Cache-Control":"private, max-age=60"}}) : fail("Logo unavailable.",404);
+  }
+  if (action==="Logo") {
+    if (!owner || locked) return deny();
+    if (body.previewOnly===true && !body.image) return fail("Choose a logo.");
+    if (body.image === "") await (env as any).BUCKET.delete(logoKey);
+    else {
+      if(typeof body.image!=="string" || body.image.length>480000 || !body.image.startsWith("iVBORw0KGgo"))
+        return fail("Choose a smaller image.");
+      const png=Uint8Array.from(atob(body.image),c=>c.charCodeAt(0));
+      const view=new DataView(png.buffer);
+      if(png.length<33 || view.getUint32(12)!==0x49484452 || view.getUint32(16)>720 || view.getUint32(20)>360)
+        return fail("Invalid image size.");
+      const bucket=(env as any).BUCKET;
+      if(body.previewOnly===true){
+        const key=logoKey+"-preview-"+crypto.randomUUID();
+        try{
+          await bucket.put(key,png);
+          const copy=new Uint8Array(await (await bucket.get(key)).arrayBuffer());
+          if(copy.length!==png.length||!copy.every((v,i)=>v===png[i]))return fail("Upload failed.");
+          return ok();
+        } finally {await bucket.delete(key);}
+      }
+      await bucket.put(logoKey,png);
+    }
+    await db.batch([s("UPDATE firms SET logo=? WHERE id=?",body.image?crypto.randomUUID():"",firm),log(body.image?"Logo uploaded":"Logo removed")]);
+    return ok();
+  }
+  const canScan=can("Receive") || can("Store") || can("Dispatch");
+  if(action==="ScanNote" || action==="ScanHistory") {
+    const item=await one("SELECT detail,history FROM "+table+" WHERE "+where+" AND id=?",...args,id);
+    if(!item || !(canScan || (me==="Driver" && JSON.parse(item.detail).driver===email)))return deny();
+    if(action==="ScanHistory")return reply((await all("SELECT stamp,actor,note FROM scan_notes WHERE firm=? AND package=? ORDER BY stamp DESC LIMIT 100",firm,id)).map(v=>({...v,actor:staffName(v.actor)})));
+    if(locked)return deny();
+    if(!clean(body.note) || body.note.length>500)return fail("Enter a note of up to 500 characters.");
+    if(body.history!==publicHistory(item.history))return fail("Package changed. Scan again to review.");
+    const result=await db.batch([
+      s("INSERT INTO scan_notes SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM "+table+" WHERE "+where+" AND id=? AND history=?)",firm,id,t,email,body.note.trim(),...args,id,item.history),
+      s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1",firm,email,"Scan recorded · "+id,t)
+    ]);
+    return result[0].meta.changes?ok():fail("Scan again to review the latest details.");
+  }
+  const canPaper=finance || can("Store") || can("Dispatch") || can("Receive");
+  if(action==="DocumentList" || action==="Document" || action==="SaveDocument") {
+    if(!canPaper)return deny();
+    const catalog=papers.filter(p=>p.cargo || finance);
+    if(action==="DocumentList")return reply((await all("SELECT number,kind,style,created FROM documents WHERE firm=? ORDER BY created DESC",firm)).filter(d=>catalog.some(p=>p.name===d.kind)));
+    if(action==="Document"){
+      const row=await one("SELECT * FROM documents WHERE firm=? AND number=?",firm,body.number);
+      if(!row || !catalog.some(p=>p.name===row.kind))return deny();
+      return reply({...JSON.parse(row.detail),number:row.number,kind:row.kind,style:row.style});
+    }
+    const d=body.doc, paper=catalog.find(p=>p.name===d?.kind), design=designs.find(p=>p.name===d?.style);
+    if(locked || !paper || !design || paper.tier>tier || design.tier>tier)return deny();
+    const valid=(v,max)=>typeof v==="string" && v.length<=max;
+    const dateOk=v=>valid(v,10)&&/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+    if(!valid(d.client,120)||!d.client.trim()||!valid(d.address,240)||!valid(d.reference,120)||
+      !valid(d.notes,4000)||!valid(d.terms,1000)||!valid(d.signer,100)||!valid(d.title,100)||
+      !dateOk(d.date)||(d.due!==""&&(!dateOk(d.due)||d.due<d.date))||
+      !Array.isArray(d.lines)||!d.lines.length||d.lines.length>40||
+      !d.lines.every(l=>valid(l?.text,200)&&l.text.trim()&&Number.isFinite(l.qty)&&l.qty>0&&l.qty<=1000000&&Number.isSafeInteger(l.rate)&&l.rate>=0&&l.rate<=1e12)||
+      !Number.isFinite(d.tax)||d.tax<0||d.tax>100||!Number.isSafeInteger(d.shipping)||d.shipping<0||!Number.isSafeInteger(totals(d).total))
+      return fail("Check dates, item descriptions, quantities and amounts.");
+    if(paper.code==="RC" && (!d.reference.trim()||totals(d).total<=0))return fail("Enter the payment reference and amount received.");
+    const number=paper.code+"-"+crypto.randomUUID().slice(0,8).toUpperCase();
+    const {client,address,reference,notes,terms:conditions,signer,title,date,due,tax,shipping}=d;
+    const detail={client,address,reference,notes,terms:conditions,signer,title,date,due,tax,shipping,
+      company:f.name,contact:[profile.billingEmail||f.contact,profile.phone,profile.address].filter(Boolean).join(" · "),
+      lines:d.lines.map(({text,qty,rate})=>({text,qty,rate}))};
+    await db.batch([s("INSERT INTO documents VALUES(?,?,?,?,?,?,?)",firm,number,paper.name,design.name,JSON.stringify(detail),t,email),log("Created "+number)]);
+    return reply({...detail,number,kind:paper.name,style:design.name});
+  }
   const ops = await all(
     "SELECT * FROM operations WHERE firm=? ORDER BY created DESC",
     firm,
@@ -633,6 +740,12 @@ async function handle(req: Request) {
     parcels = parcels
       .map((p) => ({ ...p, d: JSON.parse(p.detail) }))
       .filter((p) => me !== "Driver" || p.d.driver === email);
+    parcels=parcels.map(p=>{
+      const d={...p.d};
+      if(!finance){delete d.paid;delete d.charge;}
+      if(!lead)delete d.client;
+      return {...p,history:publicHistory(p.history),d,detail:JSON.stringify(d)};
+    });
     const directory = admin
       ? await all(
           "SELECT f.id,f.name,f.contact,f.kind,f.state,f.plan,f.until_ms,f.revision,f.profile,q.price,q.seats quotedSeats,q.cap quotedCap,q.firm quoteRequested,(SELECT count(*) FROM stock WHERE firm=f.id AND created>=?) monthly,1+(SELECT count(*) FROM staff WHERE firm=f.id) seats,CASE WHEN f.id='main' THEN (SELECT count(*) FROM parcels) ELSE (SELECT count(*) FROM stock WHERE firm=f.id) END volume FROM firms f LEFT JOIN quotes q ON q.firm=f.id ORDER BY f.created DESC",month,
@@ -648,7 +761,8 @@ async function handle(req: Request) {
         )
       ).map((r) => ({ ...r, positions: JSON.parse(r.positions) })),
       tier,
-      mapToken: (env as any).MAPBOX_PUBLIC_TOKEN,
+      routing: admin ? !!(env as any).MAPBOX_PUBLIC_TOKEN : undefined,
+      logo:f.logo, canPaper, canScan:canScan || me==="Driver",
       directory: directory.map(row => ({...row,profile:JSON.parse(row.profile)})),
       kind: f.kind,
       ops: opts.filter((o) =>
@@ -656,7 +770,7 @@ async function handle(req: Request) {
           ? allowed(o.kind) ||
             ["Branch", "Layout", "Notice", "Vehicle", "Route"].includes(o.kind)
           : o.kind === "Notice",
-      ),
+      ).map(o=>({...o,actor:staffName(o.actor)})),
       used,
       locked,
       quote: owner ? quote : null,
@@ -671,7 +785,8 @@ async function handle(req: Request) {
       name: f.name,
       email,
       admin,
-      contact: f.contact,
+      contact: can("Team")? f.contact : undefined,
+      documentContact: canPaper ? [profile.billingEmail || f.contact,profile.phone,profile.address].filter(Boolean).join(" · ") : undefined,
       profile: owner ? profile : undefined,
       accountRevision: owner ? f.revision : undefined,
       until: f.until_ms,
@@ -798,9 +913,10 @@ async function handle(req: Request) {
       s("DELETE FROM firms WHERE id=? AND owner=? AND name=? AND revision=? AND id!='main'",
         firm, f.owner, f.name, f.revision),
       s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1", firm,email,"Workspace deleted · "+f.name,t),
-      ...["staff","stock","operations","quotes","rack_positions","bin_cards"].map(table =>
+      ...["staff","stock","operations","quotes","rack_positions","bin_cards","documents","scan_notes"].map(table =>
         s("DELETE FROM "+table+" WHERE firm=? AND NOT EXISTS (SELECT 1 FROM firms WHERE id=?)", firm,firm))
     ]);
+    if(result[0].meta.changes && f.logo) await (env as any).BUCKET.delete(logoKey);
     return result[0].meta.changes ? ok() : fail("Account changed. Reopen the form.");
   }
   if (action === "Subscribe" && (owner || elevated)) {
@@ -931,7 +1047,7 @@ async function handle(req: Request) {
     );
     if (
       !p ||
-      p.history !== history ||
+      (p.history !== history && publicHistory(p.history) !== history) ||
       ["Delivered", "Dispatched", "Registered", "Picked up"].includes(p.status)
     )
       return fail("Package changed. Reopen it.");
@@ -961,10 +1077,10 @@ async function handle(req: Request) {
         " AND id=? AND history=?",
       status,
       spot,
-      JSON.stringify([...JSON.parse(history), { t, actor: email, label }]),
+      JSON.stringify([...JSON.parse(p.history), { t, actor: email, label }]),
       ...args,
       id,
-      history,
+      p.history,
     ).run();
     if (!result.meta.changes)
       return fail("Record changed. Refresh and try again.");
@@ -979,7 +1095,7 @@ async function run(req: Request) {
       return fail(
         "Package ID, storage box or payment reference already in use.",
       );
-    throw e;
+    return fail("Unable to complete this request. Try again.",500);
   }
 }
 export const GET = run;

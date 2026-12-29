@@ -26,3 +26,17 @@ Owners can edit their workspace profile and manage plans on the dashboard. Super
 Plan switches start a new monthly term immediately. Existing open invoices are replaced and prior payments are not credited. Manual TZS confirmation remains in Billing Admin. Enterprise requires an issued quote. Suspended workspaces retain subscription terms and require explicit reactivation. Deletion requires the exact name and acknowledgment. It removes the workspace and operating data while keeping invoices and audit history. The main platform workspace cannot be suspended or deleted.
 
 Apply migrations through 0005_account_profile.sql in order. Run node tests/warehouse.mjs, node tests/render.cjs and node tests/labels.cjs against the isolated fixtures before release.
+
+## Customer documents and scans
+
+Apply migration 0006_documents.sql. Bind private logo storage to BUCKET. Owners upload a workspace logo on Dashboard or Settings. This applies to the workspace sidebar and customer documents. Subscription invoices retain their issuer. Saved documents freeze company text and values and use the current logo when printed.
+
+Select Document Center to start with a template, load a shipment or enter a recipient, then save and print. Prices are whole TZS. Unit rates are multiplied by quantities and rounded per line. Tax applies to the subtotal before shipping. Receipts record an already confirmed payment and do not settle any invoice. Saved copies remain readable after a downgrade if the staff role still permits them.
+
+Owners, managers, company admins and accountants can issue financial documents. Warehouse and dispatch roles can issue permitted cargo forms. Warehouse staff can scan a package and record checks independently of stock movements. Drivers are limited to assigned packages. Scanning an unknown valid package ID opens receiving for authorized staff. The user must submit before anything is created. Private check notes stay out of customer tracking.
+
+Road routing uses the server environment variable MAPBOX_PUBLIC_TOKEN. Routing requests are limited to shipments accessible to the signed-in user. Keep required map attribution visible.
+
+## Document output and branding
+
+Choose a logo on the dashboard. Test upload temporarily writes the image, verifies its contents, then removes the test copy. Save logo applies it to the workspace. Document preview, A4 printing and Download PDF share a paginated layout. PDF downloads use raster pages. Run node tests/print.cjs /tmp/samples to generate all 84 combinations and six multi-page stress samples.

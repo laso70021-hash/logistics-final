@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import {stripTypeScriptTypes} from 'node:module'
 import assert from 'node:assert/strict'
 const sql=new DatabaseSync(':memory:')
-for(let f of ['0000_storage','0001_business','0002_operations','0003_rack_positions','0004_bin_cards','0005_account_profile'])sql.exec(readFileSync('drizzle/'+f+'.sql','utf8'))
+for(let f of ['0000_storage','0001_business','0002_operations','0003_rack_positions','0004_bin_cards','0005_account_profile','0006_documents'])sql.exec(readFileSync('drizzle/'+f+'.sql','utf8'))
 function stmt(s,v=[]){return {bind:(...args)=>stmt(s,args),run:()=>({meta:sql.prepare(s).run(...v)}),first:()=>sql.prepare(s).get(...v),all:()=>({results:sql.prepare(s).all(...v)})}}
 globalThis.env={WAREHOUSE_OWNER:'admin@test.example',DB:{prepare:stmt,batch:x=>x.map(i=>i.run())}}
 const code=readFileSync('app/plans.ts','utf8')+'\n'+readFileSync('app/api/store/route.ts','utf8').split('\n').slice(2).join('\n')
@@ -105,7 +105,7 @@ await call('driver',opsFirm,{action:'Deliver',id:'A',proof:'Received by test use
 assert.equal((await parcel()).status,'Delivered')
 await post('Charge',{id:'A',amount:'10000'})
 await post('Settle',{id:'A',reference:'TEST-001'})
-assert.equal((await call('buyer')).mine[0].detail.paid,'TEST-001')
+assert.equal((await call('buyer')).mine[0].detail.paid,true)
 await call('a','main',{action:'Inspect',id:opsFirm})
 await call('a','main',{action:'State',id:opsFirm,revision:(await call('a','main')).directory.find(x=>x.id===opsFirm).revision,state:'Suspended'})
 await call('log',opsFirm,null,403)
@@ -222,3 +222,64 @@ for (const kind of ['Company','Agent']) {
  assert.equal((await read()).layouts.length,2)
 }
 console.log(n,'total API requests including platform management')
+const tenant=(await call('issuer',null,{action:'Create',name:'Company test'})).firm
+const issue=(action,d={},status=200)=>call('issuer',tenant,{action,...d},status)
+const doc={kind:'Receipt',style:'Minimal',date:'2026-12-29',due:'',reference:'TEST',client:'A',address:'',notes:'',terms:'',signer:'',title:'',tax:18,shipping:500,lines:[{text:'Freight',qty:2,rate:50000}]}
+const save=(fields={},status=200)=>issue('SaveDocument',{doc:{...doc,...fields}},status)
+const catalog=await import('data:text/javascript,'+encodeURIComponent(stripTypeScriptTypes(readFileSync('app/plans.ts','utf8'))))
+assert.equal(catalog.totals(doc).total,118500)
+const logos=new Map()
+env.BUCKET={put:(k,v)=>logos.set(k,v),get:k=>logos.has(k)?{body:logos.get(k),arrayBuffer:async()=>logos.get(k).buffer}:null,delete:k=>logos.delete(k)}
+env.MAPBOX_PUBLIC_TOKEN='test-only-routing-value'
+await issue('Logo',{image:'invalid'},409)
+const png=(await (await import('sharp')).default({create:{width:45,height:30,channels:3,background:'blue'}}).png().toBuffer()).toString('base64')
+await issue('Logo',{image:png,previewOnly:true})
+assert.equal(logos.size,0)
+await issue('Logo',{image:png})
+const fetchLogo=async(user,key)=>api.GET(new Request('https://example.com/api/store?firm='+key+'&logo=1',{headers:{'oai-authenticated-user-id':user,'oai-authenticated-user-email':user+'@test.com'}}))
+assert.equal(Buffer.from(await (await fetchLogo('issuer',tenant)).arrayBuffer()).toString('base64'),png)
+assert.equal((await fetchLogo('b',tenant)).status,403)
+assert(!JSON.stringify(await call('issuer',tenant)).includes('test-only-routing-value'))
+assert(!JSON.stringify(await call('issuer')).includes('test-only-routing-value'))
+await call('issuer',tenant,{...rec,from:'-6,39',to:'-4,38',client:'recipient@test.com'})
+await issue('Invite',{role:'Warehouse Manager',email:'warehouse@test.com'})
+await call('warehouse',tenant,{action:'Join'})
+await issue('Invite',{role:'Viewer',email:'readonly@test.com'})
+await call('readonly',tenant,{action:'Join'})
+const pkg=(await call('warehouse',tenant)).parcels[0]
+const note={action:'ScanNote',id:pkg.id,note:'Count · 3 cartons',history:pkg.history}
+await call('warehouse',tenant,note)
+await call('warehouse',tenant,{...note,history:'old'},409)
+await call('readonly',tenant,note,403)
+await call('readonly',tenant,{action:'ScanHistory',id:'A'},403)
+await call('warehouse',tenant,{action:'Logo',image:''},403)
+assert.equal((await issue('ScanHistory',{id:'A'}))[0].note,note.note)
+assert.equal((await call('issuer',tenant)).parcels[0].history,pkg.history)
+assert(!JSON.stringify(await call('recipient')).includes(note.note))
+await call('warehouse',tenant,{action:'SaveDocument',doc},403)
+await call('warehouse',tenant,{action:'SaveDocument',doc:{...doc,kind:'Packing list'}})
+await save({reference:''},409)
+await save({lines:[]},409)
+await save({tax:-1},409)
+const savedReceipt=await save()
+assert.equal((await issue('Document',{number:savedReceipt.number})).company,'Company test')
+await call('b',f,{action:'Document',number:savedReceipt.number},403)
+await call('warehouse',tenant,{action:'Document',number:savedReceipt.number},403)
+await call('readonly',tenant,{action:'DocumentList'},403)
+for (let [i,plan] of Object.keys(catalog.plans).entries()){
+ if(i===4){await issue('Request');await call('a','main',{action:'Quote',id:tenant,seats:150,cap:9000,price:1500000})}
+ if(i)await issue('Subscribe',{plan})
+ for(const x of catalog.papers)await save({kind:x.name},x.tier>i+1?403:200)
+ for(const x of catalog.designs)await save({style:x.name},x.tier>i+1?403:200)
+}
+assert((await issue('DocumentList')).length>20)
+await issue('Logo',{image:''})
+assert.equal(logos.size,0)
+const origFetch=globalThis.fetch
+globalThis.fetch=async()=>Response.json({routes:[{geometry:{coordinates:[[39,-6],[38,-4]]},distance:4000,duration:600,token:'private'}]})
+const road=await issue('Road',{id:'A'})
+assert.equal(road.route.distance,4000)
+assert(!JSON.stringify(road).includes('private'))
+await call('readonly2',tenant,{action:'Road',id:'A'},403)
+globalThis.fetch=origFetch
+console.log(n,'total requests including documents, plan limits, scan log, routing and branding')
