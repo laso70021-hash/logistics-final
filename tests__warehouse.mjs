@@ -310,3 +310,86 @@ for(const r of ['Owner','Manager','Viewer','Driver','Warehouse Manager','Branch 
  await call('a','main',{action:'Inspect',id:'main'},403,r)
 }
 console.log(n+' requests passed including the full role matrix')
+
+// Separate authenticated identities in isolated SQL, without an owner role override.
+const firms12=[]
+const roles12=Object.keys(catalog.permissions)
+const logins=[]
+for(const suffix of ['north','south']){
+ const user='owner-'+suffix
+ const firm=(await call(user,null,{action:'Create',name:'Freight '+suffix,kind:suffix==='north'?'Company':'Agent'})).firm
+ firms12.push(firm)
+ const send=(action,payload={})=>call(user,firm,{action,...payload})
+ await send('Subscribe',{plan:'Professional'})
+ await send('Logo',{image:png})
+ await send('Receive',{...rec,product:'Private-'+suffix,client:'client-'+suffix+'@test.com'})
+ await send('Receive',{...rec,id:'UNASSIGNED',spot:null,product:'Other-'+suffix})
+ const invoice=await send('SaveDocument',{doc:{...doc,client:'Client-'+suffix}})
+ await send('Record',{kind:'Vehicle',name:'Truck-'+suffix,driver:'driver-'+suffix+'@test.com'})
+ await send('Allocate',{id:'A',vehicle:(await call(user,firm)).ops.find(o=>o.kind==='Vehicle').id})
+ for(const role of roles12){
+   const uid=role.toLowerCase().replaceAll(' ','-')+'-'+suffix
+   if(role!=='Owner'){
+     await send('Invite',{email:uid+'@test.com',role})
+     const invited=await call(uid)
+     assert.equal(invited.invites[0].role,role)
+     assert.equal(invited.accounts.length,0)
+     await call(uid,firm,null,403)
+     await call(uid,firm,{action:'Join'})
+   }
+   logins.push({uid,firm,suffix,role,number:invoice.number})
+ }
+ logins.push({uid:'client-'+suffix,firm,suffix,role:'Customer',number:invoice.number})
+}
+const {assertLanding}=(await import('./render.cjs')).default
+const adminSession=await call('a')
+assertLanding(adminSession,await call('a','main'),'Super Admin')
+assert.deepEqual(catalog.landing(adminSession),{firm:'main',role:'Super Admin'})
+for(const {uid,firm,suffix,role,number} of logins){
+ const foreign=firms12.find(k=>k!==firm)
+ const login=await call(uid)
+ assert.deepEqual(login.providers.map(f=>f.id),[firm])
+ const home={firm:role==='Customer'?'':firm,role}
+ assert.deepEqual(catalog.landing(login),home)
+ assert.deepEqual(catalog.landing(login,foreign),home)
+ if(role==='Customer'){
+   assertLanding(login,null,role)
+   assert.equal(login.mine.length,1)
+   assert.equal(login.mine[0].product,'Private-'+suffix)
+   await call(uid,firm,null,403)
+ }else{
+   const page=await call(uid,firm)
+   assertLanding(login,page,role==="Owner"?page.kind:role)
+   assert.equal(page.me,role)
+   assert(!page.admin && !page.directory.length)
+   assert.equal(page.parcels.length,role==='Driver'?1:2)
+   assert.equal(page.parcels.find(p=>p.id==='A').product,'Private-'+suffix)
+   if(role==='Driver')await call(uid,firm,{action:'ScanHistory',id:'UNASSIGNED'},403)
+   if(page.canPaper && ['Owner','Company Admin','Manager','Accountant'].includes(role)){
+     await call(uid,firm,{action:'Document',number:logins.find(l=>l.firm===foreign).number},403)
+   }
+ }
+ await call(uid,foreign,null,403)
+ await call(uid,foreign,null,403,'Owner')
+ assert.equal((await fetchLogo(uid,foreign)).status,403)
+ for(const request of [{action:'DocumentList'},{action:'Document',number},{action:'ScanHistory',id:'A'},
+  {action:'Receive',...rec,id:'ILLEGAL'},{action:'Role',email:'test@example.com',role:'Manager'},
+  {action:'Road',id:'A'},{action:'Service',type:'Pickup',notes:'Foreign request'},{action:'Join'},
+  {action:'Subscribe',plan:'Business'},{action:'Inspect',id:foreign}]){
+   await call(uid,foreign,request,403)
+ }
+}
+const [north,south]=firms12
+await call('owner-north',north,{action:'Role',email:'manager-north@test.com',role:'Viewer'})
+assert.equal(catalog.landing(await call('manager-north')).role,'Viewer')
+await call('manager-north',north,{...rec,id:'BLOCKED'},403)
+await call('owner-north',north,{action:'Remove',email:'manager-north@test.com'})
+await call('manager-north',north,null,403)
+assert.equal((await call('manager-north')).providers.length,0)
+await call('client-south',south,{action:'Service',type:'Storage',notes:'linked request'})
+await call('a','main',{action:'State',id:south,state:'Suspended',revision:(await call('owner-south',south)).accountRevision})
+const frozen=await call('client-south')
+assert(!frozen.providers.length&&!frozen.requests.length&&!frozen.mine.length)
+await call('driver-south',south,null,403)
+assert.equal((await call('owner-north',north)).parcels.length,2)
+console.log(n+' requests, '+(logins.length+1)+' distinct isolation identities including Super Admin, Company, Agent and customers')

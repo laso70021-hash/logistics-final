@@ -1,10 +1,10 @@
 const requireHere=require('module').createRequire(process.cwd()+'/package.json'),ts=requireHere('typescript'),react=requireHere('react'),render=requireHere('react-dom/server').renderToStaticMarkup,fs=require('fs'),assert=require('assert')
 function load(path){
-let source=fs.readFileSync(path,'utf8').replace('export default function App','export {Workspace,Paper,DocumentCenter,ScanLog};function App')
+let source=fs.readFileSync(path,'utf8').replace('export default function App','export {Workspace,Paper,DocumentCenter,ScanLog,Portal};function App')
 let code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
 let out={};new Function('exports','require',code)(out,p=>p==='./plans'?load('app/plans.ts'):p==='react'?{...react,useState:v=>[idx in values?values[idx++]:more(v),()=>{}]}:requireHere(p));return out}
 let idx,values;function more(v){idx++;return v}
-let {Workspace,Paper,DocumentCenter,ScanLog}=load('app/page.tsx')
+let {Workspace,Paper,DocumentCenter,ScanLog,Portal}=load('app/page.tsx')
 let account={email:'a@example.com',me:'Owner',admin:true,effective:'Agent',members:[],audit:[],quotes:[],queue:[],bills:[],used:0,cap:30,limit:3,until:Date.now(),name:'Warehouse'}
 let data=[{id:'PKG-1001',customer:'Test',status:'In storage',spot:'R01-B01',history:'[]',created:Date.now(),weight:5}]
 for(let page=0;page<28;page++){
@@ -86,3 +86,15 @@ for(const role of Object.keys(workspaces)){
 }
 assert.equal(sidebars.size,13)
 console.log('13 workspace dashboards and navigation verified')
+
+module.exports.assertLanding=function(session,account,expected){
+  const {landing}=load("app/plans.ts")
+  const home=landing(session)
+  idx=0
+  values=account?[account,'','',account.parcels,null]:[]
+  const markup=render(react.createElement(account?Workspace:Portal,{session,firm:home.firm}))
+  assert(markup.includes('<h1>'+expected+' Dashboard</h1>'),expected)
+  if(!account)assert(!markup.includes('Warehouse Map'))
+  if(expected!=='Super Admin')assert(!markup.includes('Billing Admin'))
+  if(expected==='Driver')assert(!markup.includes('UNASSIGNED'))
+}

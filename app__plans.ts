@@ -151,3 +151,9 @@ export const workspaces = {
 export function hasPage(role, page) {
   return [0,8,22,23].includes(page) || !!workspaces[role]?.[1].includes(page);
 }
+
+export function landing(session, preferred="") {
+  const account=session.accounts.find(a=>a.id===preferred) || session.accounts[0];
+  if(account)return {firm:account.id,role:session.admin && account.id==="main"?"Super Admin":account.role};
+  return {firm:"",role:session.mine.length || session.requests.length ? "Customer":"Accounts"};
+}

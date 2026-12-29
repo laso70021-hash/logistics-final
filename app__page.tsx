@@ -91,15 +91,17 @@ function Carton({ full }) {
     </svg>
   );
 }
-import { validLayout, defaultLayout, plans, permissions, papers, designs, totals, workspaces, hasPage } from "./plans";
+import { validLayout, defaultLayout, plans, permissions, papers, designs, totals, workspaces, hasPage, landing } from "./plans";
 const money = (n) => "TZS " + n.toLocaleString("en-US");
 const date = (n) =>
   new Date(n).toLocaleDateString("en-GB", {
     dateStyle: "medium",
     timeZone: "Africa/Dar_es_Salaam",
   });
+// Owner overrides last only for this running page, never for a later sign-in.
+const roleSelections=new globalThis.Map<string,string>();
 function roleHeaders(firm) {
-  const role=firm && sessionStorage.getItem("workspaceRole:"+firm);
+  const role=roleSelections.get(firm);
   return role ? {"X-Workspace-Role":role} : {};
 }
 async function request(firm = "", body = null, context=firm) {
@@ -114,7 +116,7 @@ async function request(firm = "", body = null, context=firm) {
       : { cache: "no-store", headers:roleHeaders(firm) },
   ).catch(()=>{throw Error("Connection unavailable. Try again.")});
   const value = await r.json().catch(()=>{throw Error("Connection unavailable. Try again.")});
-  if (!r.ok) throw new Error(value.error || "Please try again.");
+  if (!r.ok) throw Object.assign(new Error(value.error || "Please try again."),{status:r.status});
   return value;
 }
 export default function App() {
@@ -125,37 +127,47 @@ export default function App() {
     [message, warn] = state("");
   const [roleVersion,changeRole]=state(0);
   function switchRole(role) {
-    const key="workspaceRole:"+firm;
-    if(role)sessionStorage.setItem(key,role);
-    else sessionStorage.removeItem(key);
+    if(role)roleSelections.set(firm,role);
+    else roleSelections.delete(firm);
     setReturning(false);changeRole(n=>n+1);
   }
+  const current=useRef({email:"",firm:""});
+  const sequence=useRef(0);
   async function load(next = "") {
+    const ticket=++sequence.current;
     try {
       const v = await request();
-
+      if(ticket!==sequence.current)return;
+      const fresh=current.current.email!==v.email;
+      const destination=landing(v,fresh?"":next||current.current.firm);
+      if(fresh || destination.firm!==current.current.firm){
+        roleSelections.clear();
+        setReturning(false);
+        view(destination.role==="Customer");
+      }
+      current.current={email:v.email,firm:destination.firm};
       save(v);
       warn("");
-      let selected = next || localStorage.getItem("activeBusiness");
-      const id =
-        v.accounts.find((a) => a.id === selected)?.id ||
-        v.accounts[0]?.id ||
-        "";
-      switchTo(id);
-      localStorage.setItem("activeBusiness", id);
+      switchTo(destination.firm);
     } catch (e) {
-      warn(e.message);
+      if(ticket!==sequence.current)return;
+      roleSelections.clear();
+      current.current={email:"",firm:""};
+      save(null);switchTo("");view(false);warn(e.message);
     }
   }
   useEffect(() => {
     load();
+    function restore(e){if(e.persisted)window.location.reload()}
+    window.addEventListener("pageshow",restore);
+    return ()=>window.removeEventListener("pageshow",restore);
   }, []);
   if (customer && session)
     return <Portal session={session} load={load} back={(picker=false) => {setReturning(picker===true);view(false)}} />;
   if (firm)
     return (
       <Workspace
-        showPicker={returning} key={firm+":"+roleVersion}
+        showPicker={returning} key={JSON.stringify([session.email,firm,session.accounts.find(a=>a.id===firm)?.role,roleVersion])}
         {...{ session, firm, load, switchRole }}
         portal={() => {
           load();
@@ -271,7 +283,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         await load(action === "AdminDeleteAccount" && target === firm ? "main" : firm);
       }
       if (action === "DeleteAccount") {
-        localStorage.removeItem("activeBusiness");
+        roleSelections.clear();
         show("");
         update(null);
         await load();
@@ -315,16 +327,27 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
   const [stateFilter, filterState] = state("All");
   const [scanned, setScanned] = state("");
   const [cardDraft, setCardDraft] = state<any>(null);
+  const refreshSequence=useRef(0);
   async function refresh() {
+    const ticket=++refreshSequence.current;
     try {
       let v = await request(firm);
+      if(ticket!==refreshSequence.current)return;
+      if(v.email!==session.email){window.location.reload();return;}
+      if(!roleSelections.has(firm) && v.me!==session.accounts.find(a=>a.id===firm)?.role){
+        update(null);set([]);track("");show("");await load(firm);return;
+      }
 
       set(v.parcels);
       update(v);
       block("");
       connect("Live");
     } catch (e) {
+      if(ticket!==refreshSequence.current)return;
       block(e.message);
+      if(e.status===401 || e.status===403){
+        roleSelections.delete(firm);track("");show("");load();
+      }
       set([]);
       update(null);
       connect("Offline");
@@ -346,7 +369,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     }
     window.addEventListener("keydown", key);
     return () => {
-      clearInterval(timer);
+      ++refreshSequence.current;clearInterval(timer);
       window.removeEventListener("keydown", key);
     };
   }, []);
@@ -841,7 +864,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
   const assigned=session.accounts.find(a=>a.id===firm);
 
   const ownerAccess=assigned?.role==="Owner";
-  const roleChoices=ownerAccess ? [...(session.admin?["Super Admin"]:[]),"Owner",...Object.keys(permissions).filter(r=>r!=="Owner")] : [account.me];
+  const roleChoices=ownerAccess ? [...(session.admin && firm==="main"?["Super Admin"]:[]),"Owner",...Object.keys(permissions).filter(r=>r!=="Owner")] : [account.me];
   function invoices(items, admin) {
     return (
       <section className="pad manage">
@@ -2763,13 +2786,13 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                   <p>{ownerAccess?"Choose a role for this tab. Changes you make affect real records. Staff assignments stay the same.":"Your business owner manages your staff role."}</p>
                   <div className="roleGrid">
                     {roleChoices.map(r=><button key={r} aria-pressed={activeRole===r} disabled={busy||activeRole===r}
-                      onClick={()=>switchRole(r==="Super Admin" || (r==="Owner"&&!session.admin)?"":r)}>
+                      onClick={()=>switchRole(r==="Super Admin" || (r==="Owner"&&(!session.admin||firm!=="main"))?"":r)}>
                       <b>{r}</b>
                       <small>{activeRole===r?"Current role":r==="Super Admin"?"All businesses":r==="Owner"?"Workspace and billing":r==="Driver"?"Assigned deliveries":permissions[r].join(" · ")||"View inventory"}</small>
                     </button>)}
                   </div>
                   <h4>Other dashboards</h4>
-                  {session.accounts.filter(a=>a.id!==firm).map(a=><button key={a.id} onClick={()=>{sessionStorage.removeItem("workspaceRole:"+a.id);load(a.id)}}>{a.name} · {a.kind} · {a.role}</button>)}
+                  {session.accounts.filter(a=>a.id!==firm).map(a=><button key={a.id} onClick={()=>{load(a.id)}}>{a.name} · {a.kind} · {a.role}</button>)}
                   <button onClick={portal}>Customer dashboard</button>
                   <button className="link" onClick={()=>route(8)}>Manage businesses and invitations</button>
                 </div>
@@ -3356,7 +3379,7 @@ function Portal({ session, back, load }) {
     <main><article className="portal">
       <div className="title">
         <button className="mobile" onClick={()=>showDrawer(true)}><Menu/></button><h1>{["Customer Dashboard","My shipments","Service requests"][panel]}</h1>
-        <button onClick={back}>Accounts</button>
+        <button onClick={()=>back(false)}>Accounts</button>
       </div>
       <p>{session.email}</p>
       <section hidden={panel===2} className="pad">
@@ -3396,7 +3419,7 @@ function Portal({ session, back, load }) {
       </section>
       <section hidden={panel===1} className="pad manage">
         <h3>Service requests</h3>
-        <form
+        {session.providers.length===0 ? <p>Your provider will appear once a shipment is linked to your sign-in email.</p> : <form
           onSubmit={async (e) => {
             e.preventDefault();
             let d = Object.fromEntries(new FormData(e.currentTarget));
@@ -3437,7 +3460,7 @@ function Portal({ session, back, load }) {
           </label>
           <button className="primary">Submit request</button>
           {msg}
-        </form>
+        </form>}
         {session.requests.map((r) => (
           <div className="staff" key={r.id}>
             {r.kind} · {JSON.parse(r.detail).notes} · {r.status}

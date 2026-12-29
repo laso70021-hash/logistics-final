@@ -62,11 +62,12 @@ async function handle(req: Request) {
   )
     await make("main", "Swahivo").run();
   const selectedRole = req.headers.get("X-Workspace-Role");
-  const admin = !selectedRole && !!(await one(
+  const platformOwner = !selectedRole && !!(await one(
     "SELECT id FROM firms WHERE id='main' AND owner=?",
     uid,
   ));
   const firm = write ? body.firm : new URL(req.url).searchParams.get("firm");
+  const admin=platformOwner && (!firm || firm==="main" || ["AdminEditAccount","AdminDeleteAccount","AdminSubscribe","AdminRequest","State"].includes(requested));
   if (selectedRole) {
     if(!firm || !Object.hasOwn(permissions,selectedRole) ||
        !(await one("SELECT id FROM firms WHERE id=? AND owner=? AND state='Active'",firm,uid)))return deny();
@@ -91,7 +92,7 @@ async function handle(req: Request) {
   }
   if (action === "Join") {
     const result = await s(
-      "UPDATE staff SET uid=? WHERE firm=? AND email=? AND uid IS NULL",
+      "UPDATE staff SET uid=? WHERE firm=? AND email=? AND uid IS NULL AND EXISTS (SELECT 1 FROM firms WHERE id=staff.firm AND state='Active')",
       uid,
       firm,
       email,
@@ -183,13 +184,18 @@ async function handle(req: Request) {
     if(!route)return fail("Road route unavailable.");
     return reply({a,b,route:{geometry:route.geometry,distance:route.distance,duration:route.duration}});
   }
+  // A business is visible as a provider only to its members and linked customers.
+  const linkedProviders = `SELECT f.id,f.name FROM firms f WHERE f.state='Active' AND (
+    f.owner=? OR EXISTS(SELECT 1 FROM staff m WHERE m.firm=f.id AND m.uid=?)
+    OR (f.id='main' AND EXISTS(SELECT 1 FROM parcels WHERE json_extract(detail,'$.client')=?))
+    OR EXISTS(SELECT 1 FROM stock p WHERE p.firm=f.id AND json_extract(p.detail,'$.client')=?)
+    OR EXISTS(SELECT 1 FROM operations r WHERE r.firm=f.id AND r.actor=? AND r.kind IN ('Support','Pickup','Delivery','Storage'))
+  )`;
+  const links=[uid,uid,email,email,email];
   if (action === "Service") {
-    const company = await one(
-      "SELECT id FROM firms WHERE id=? AND state='Active'",
-      firm,
-    );
+    const company=await one(linkedProviders+" AND f.id=?",...links,firm);
+    if(!company)return deny();
     if (
-      !company ||
       !["Pickup", "Delivery", "Storage", "Support"].includes(body.type) ||
       !clean(body.notes)
     )
@@ -202,26 +208,24 @@ async function handle(req: Request) {
   }
   if (!firm && !write) {
     const accounts = await all(
-      "SELECT f.id,f.name,f.kind,CASE WHEN f.owner=? THEN 'Owner' ELSE m.role END role FROM firms f LEFT JOIN staff m ON m.firm=f.id AND m.uid=? WHERE (f.owner=? OR m.uid=?) AND state='Active' ORDER BY created",
+      "SELECT f.id,f.name,f.kind,CASE WHEN f.owner=? THEN 'Owner' ELSE m.role END role FROM firms f LEFT JOIN staff m ON m.firm=f.id AND m.uid=? WHERE (f.owner=? OR m.uid=?) AND state='Active' ORDER BY (f.id='main' AND f.owner=?) DESC, (f.owner=?) DESC,f.created,f.id",
       uid,
       uid,
       uid,
-      uid,
+      uid,uid,uid,
     );
     const invites = await all(
-      "SELECT f.id,f.name,m.role FROM staff m JOIN firms f ON f.id=m.firm WHERE m.email=? AND m.uid IS NULL",
+      "SELECT f.id,f.name,m.role FROM staff m JOIN firms f ON f.id=m.firm WHERE m.email=? AND m.uid IS NULL AND f.state='Active'",
       email,
     );
-    const providers = await all(
-      "SELECT id,name FROM firms WHERE state='Active' ORDER BY name",
-    );
+    const providers = await all(linkedProviders+" ORDER BY f.name",...links);
     const mine = await all(
-      "SELECT 'main' firm,id,status,created,history,detail,product,weight FROM parcels WHERE json_extract(detail,'$.client')=? UNION ALL SELECT firm,id,status,created,history,detail,product,weight FROM stock WHERE json_extract(detail,'$.client')=?",
+      "SELECT 'main' firm,id,status,created,history,detail,product,weight FROM parcels WHERE json_extract(detail,'$.client')=? AND EXISTS (SELECT 1 FROM firms WHERE id='main' AND state='Active') UNION ALL SELECT firm,id,status,created,history,detail,product,weight FROM stock WHERE json_extract(detail,'$.client')=? AND firm IN (SELECT id FROM firms WHERE state='Active')",
       email,
       email,
     );
     const requests = await all(
-      "SELECT * FROM operations WHERE actor=? AND kind IN ('Support','Pickup','Delivery','Storage') ORDER BY created DESC",
+      "SELECT id,firm,kind,status,detail,created FROM operations WHERE actor=? AND firm IN (SELECT id FROM firms WHERE state='Active') AND kind IN ('Support','Pickup','Delivery','Storage') ORDER BY created DESC",
       email,
     );
     return reply({
@@ -395,7 +399,7 @@ async function handle(req: Request) {
   if (!write && new URL(req.url).searchParams.has("logo")) {
     if (!f.logo) return fail("No logo.",404);
     const image=await (env as any).BUCKET.get(logoKey);
-    return image ? new Response(image.body,{headers:{"Content-Type":"image/png","X-Content-Type-Options":"nosniff","Cache-Control":"private, max-age=60"}}) : fail("Logo unavailable.",404);
+    return image ? new Response(image.body,{headers:{"Content-Type":"image/png","X-Content-Type-Options":"nosniff","Cache-Control":"private, no-store"}}) : fail("Logo unavailable.",404);
   }
   if (action==="Logo") {
     if (!owner || locked) return deny();

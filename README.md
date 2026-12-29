@@ -1,6 +1,6 @@
 # Swahivo Warehouse
 
-Download and extract Swahivo-Warehouse-v11.zip for the complete project tree. The readable source files here also use double underscores as directory separators. Run node setup.mjs once in a fresh clone to restore the runtime source tree from those files. Use the archive for the full optional UI component library.
+Download and extract Swahivo-Warehouse-v12.zip for the complete project tree. The readable source files here also use double underscores as directory separators. Run node setup.mjs once in a fresh clone to restore the runtime source tree from those files. Use the archive for the full optional UI component library.
 
 # Swahivo Warehouse
 
@@ -50,3 +50,9 @@ Choose a logo on the dashboard. Test upload temporarily writes the image, verifi
 The profile menu and Switch role open the role picker. An owner can use a restricted workspace role in the current tab. These actions affect real records. Staff can switch between their assigned memberships and their customer portal. The server checks the owner identity before accepting a role override. Each role opens on its dashboard. Warehouse Map is available in inventory roles. Drivers see assigned shipments, and customers see shipments linked to their signed-in email. Operational roles including Branch Manager cover the current business across its branches.
 
 Run node tests/render.cjs and node tests/warehouse.mjs to check dashboard visibility, API permissions and core workflows.
+
+## Sign-in and isolation
+
+A new page starts with the platform dashboard for its administrator, otherwise the earliest active owned workspace followed by the earliest joined workspace. Customers with linked shipments or prior requests open the customer dashboard when they have no workspace. Pending invites require acceptance. Service providers are limited to active businesses linked by membership, shipment or request history. A reload clears temporary role selections.
+
+The isolated test suite uses a disposable in-memory database and synthetic gateway identities. It tests signed-in routing, role changes, suspension, read and write restrictions and document, tracking and logo isolation. It does not perform third-party authentication or provision live users.
