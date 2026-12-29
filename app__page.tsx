@@ -127,13 +127,146 @@ function sampleStore(role){
     until:created+30*86400000,renew:false,canScan:scan||me==="Driver",canPaper:scan||can("Finance")||can("Team"),
     profile:{},members:can("Team")?staff:[],bills:[],queue:[],quotes:[],audit:[],directory:[],layouts:[],binCards:[],ops:[],
     parcels:[{...item,d,detail:JSON.stringify(d),history:JSON.stringify(history)}]};
-  return (firm,body)=>{
-    if(!body && !firm)return session;
-    if(!customer && firm===id){
-      if(!body)return account;
-      if(["DocumentList","ScanHistory"].includes(body.action))return [];
+  const finance=can("Team")||can("Finance"),lead=can("Team")||["Branch Manager","Warehouse Manager"].includes(me);
+  const docs=[],notes=[],copy=v=>structuredClone(v);
+  const requireDemo=(condition,message="Your demo role does not allow this action.")=>{if(!condition)throw Error(message)};
+  const vehicle={id:"demo-van",kind:"Vehicle",detail:{name:"Van 01",driver:d.driver,info:"Demo fleet",code:""},status:"Active",actor:name,created};
+  const operation=(kind,detail,status="Active")=>({kind,detail,status,created:Date.now(),id:crypto.randomUUID(),actor:email});
+  account.contact="owner@example.invalid";
+  account.accountRevision=0;
+  account.profile={phone:"",address:"",billingEmail:account.contact};
+  if(hasPage(me,16)||can("Dispatch"))account.ops.push(vehicle);
+  if(hasPage(me,24))account.ops.push(operation("Support",{name:"Demo Customer",notes:"Please confirm the pickup time."},"Pending"));
+  if(role==="Driver"){
+    const trip=account.parcels[0];
+    trip.status="Dispatched";trip.d.vehicle="Van 01";
+    trip.history=JSON.stringify([...history,{t:created+1000,actor:name,label:"Dispatched"}]);
+  }
+  const actions={Rate:25,Count:21,Support:24,Pickup:13,Delivery:14,Storage:15,Branch:19,Layout:20,Vehicle:16,Route:17,Maintenance:26,Notice:22};
+  const allowed=k=>hasPage(me,actions[k])&&(k==="Rate"?finance:k==="Count"?can("Store"):["Support","Pickup","Delivery","Storage"].includes(k)?lead||can("Dispatch")||me==="Customer Service":lead);
+  return (firm,b)=>{
+    if(!b&&!firm)return copy(session);
+    requireDemo(firm===id);
+    if(customer){
+      requireDemo(b?.action==="Service"&&["Pickup","Delivery","Storage","Support"].includes(b.type)&&b.notes?.trim());
+      const op=operation(b.type,JSON.stringify({name:b.name,notes:b.notes}),"Pending");
+      session.requests.unshift(op);return {ok:true};
     }
-    throw Error("This preview uses sample data. Sign in to save changes or use live services.");
+    if(!b){
+      const result=copy(account);
+      for(const p of result.parcels){
+        if(!finance){delete p.d.charge;delete p.d.paid}
+        if(!lead)delete p.d.client;
+        if(!hasPage(me,27))delete p.d.driver;
+        p.detail=JSON.stringify(p.d);
+      }
+      return result;
+    }
+    const a=b.action,now=Date.now(),p=account.parcels.find(x=>x.id===b.id);
+    const event=(row,label)=>{row.history=JSON.stringify([...JSON.parse(row.history),{actor:email,label,t:now}])};
+    const validBin=spot=>/^(?:WH\d{3}-F\d{2}\/)?R0[1-8]-B(0[1-9]|1[012])$/.test(spot);
+    const free=spot=>{
+      requireDemo(validBin(spot),"Choose a valid bin.");
+      requireDemo(!account.parcels.some(x=>x.spot===spot),"This bin is occupied.");
+      const rule=account.ops.find(o=>o.kind==="Layout"&&((o.detail.code==="WH001-F01"?"":o.detail.code+"/")+o.detail.name===spot));
+      requireDemo(!rule||rule.detail.info==="Available","This bin is blocked.");
+    };
+    if(["Receive","Store","Pick","Release","Dispatch"].includes(a)){
+      requireDemo(can(a));
+      if(b.spot){requireDemo(can("Store"));free(b.spot)}
+      if(a==="Receive"){
+        requireDemo(!p,"Package ID already exists.");
+        requireDemo(/^[A-Z0-9_-]{1,40}$/.test(b.id)&&b.customer?.trim()&&b.product?.trim()&&+b.weight>0&&+b.weight<=100000,"Check the package ID, customer, contents and weight.");
+        const row={id:b.id,firm:id,customer:b.customer.trim(),product:b.product.trim(),weight:+b.weight,spot:b.spot||null,created:now,
+          status:b.spot?"In storage":b.register?"Registered":"Awaiting putaway",history:"[]",
+          d:{qty:Math.max(1,+b.qty||1),from:b.from||"",to:b.to||"",client:(b.client||"").toLowerCase()}};
+        event(row,b.spot?"Assigned to "+b.spot:b.register?"Registered":"Received");
+        account.parcels.unshift(row);account.used++;
+      }else{
+        requireDemo(p&&p.history===b.history&&!["Delivered","Dispatched","Registered","Picked up"].includes(p.status),"Reopen the package or complete pickup first.");
+        requireDemo((a==="Store")===!!b.spot&&(!["Pick","Release"].includes(a)||p.spot),"Invalid movement.");
+        const old=p.spot;
+        p.status=({Store:"In storage",Pick:"Ready for dispatch",Release:"Awaiting putaway",Dispatch:"Dispatched"})[a];
+        p.spot=b.spot||null;event(p,b.spot?(old?"Moved from "+old+" to ":"Assigned to ")+b.spot:p.status);
+      }
+    }else if(a==="Stage"){
+      const next={Registered:"Picked up","Picked up":"Awaiting putaway","Ready for dispatch":"Packed"};
+      requireDemo(can("Store")&&p&&next[p.status]);p.status=next[p.status];event(p,p.status);
+    }else if(a==="Position"||a==="BinCard"){
+      const layout=a==="Position",list=layout?account.layouts:account.binCards,key=layout?"floor":"bin";
+      requireDemo(layout?lead&&validLayout(b.positions):can("Store")&&validBin(b.bin));
+      const old=list.find(x=>x[key]===b[key]);
+      requireDemo((old?.revision||0)===b.revision,"Reopen the latest version.");
+      if(old)list.splice(list.indexOf(old),1);
+      list.push({...copy(b),revision:b.revision+1});
+    }else if(a==="Record"){
+      requireDemo(allowed(b.kind)&&b.name?.trim());
+      if(b.kind==="Branch")requireDemo(/^WH\d{3}-F\d{2}$/.test(b.code)&&b.code!=="WH001-F01"&&!account.ops.some(x=>x.kind==="Branch"&&x.detail.code===b.code),"Enter a new floor code.");
+      if(b.kind==="Layout"&&b.info!=="Available")requireDemo(!account.parcels.some(p=>p.spot===(b.code==="WH001-F01"?"":b.code+"/")+b.name),"Move the stored package first.");
+      account.ops.unshift(operation(b.kind,{name:b.name,driver:b.driver||"",code:b.code||"",info:b.info||""}));
+    }else if(a==="Resolve"){
+      const o=account.ops.find(x=>x.id===b.id);requireDemo(o&&allowed(o.kind));o.status=b.status;
+    }else if(a==="Allocate"){
+      const v=account.ops.find(x=>x.id===b.vehicle&&x.kind==="Vehicle"&&x.status==="Active");
+      requireDemo(can("Dispatch")&&p&&v&&p.status!=="Delivered");
+      Object.assign(p.d,{vehicle:v.detail.name,driver:v.detail.driver,from:b.from||p.d.from,to:b.to||p.d.to,eta:b.eta});event(p,"Assigned to "+v.detail.name);
+    }else if(a==="Deliver"){
+      requireDemo(p?.status==="Dispatched"&&(can("Dispatch")||me==="Driver"&&p.d.driver===email)&&b.proof?.trim());
+      p.d.proof=b.proof;p.status="Delivered";delete p.d.gps;event(p,"Delivered");
+    }else if(a==="Link"){
+      requireDemo(lead&&hasPage(me,5)&&p);p.d.client=b.client;event(p,"Customer access updated");
+    }else if(a==="Settle"||a==="Charge"){
+      requireDemo(finance&&p&&!p.d.paid);
+      if(a==="Charge"){requireDemo(+b.amount>0);p.d.charge=+b.amount}
+      else{requireDemo(p.d.charge&&b.reference?.trim());p.d.paid=b.reference}
+      event(p,a==="Charge"?"Invoice issued":"Payment recorded");
+    }else if(a==="ScanHistory"||a==="ScanNote"){
+      requireDemo(account.canScan&&p);
+      if(a==="ScanHistory")return copy(notes.filter(n=>n.id===p.id));
+      requireDemo(b.note?.trim()&&b.history===p.history);
+      notes.unshift({id:p.id,note:b.note,actor:email,stamp:now});event(p,"Scan note recorded");
+    }else if(["DocumentList","Document","SaveDocument"].includes(a)){
+      requireDemo(account.canPaper);
+      if(a==="DocumentList")return copy(docs);
+      if(a==="Document"){const doc=docs.find(x=>x.number===b.number);requireDemo(doc);return copy(doc)}
+      const paper=papers.find(x=>x.name===b.doc?.kind&&(x.cargo||finance)&&x.tier<=account.tier);
+      requireDemo(paper&&designs.some(x=>x.name===b.doc.style&&x.tier<=account.tier));
+      requireDemo(b.doc.client?.trim()&&b.doc.lines?.every(l=>l.text.trim()&&l.qty>0&&l.rate>=0),"Check customer and line items.");
+      docs.unshift({...copy(b.doc),number:paper.code+"-DEMO-"+(docs.length+1),created:now});return copy(docs[0]);
+    }else if(["Invite","Role","Remove"].includes(a)){
+      const member=account.members.find(m=>m.email===b.email);
+      requireDemo(can("Team")&&b.email&&b.email!==email&&b.email!==account.contact);
+      if(a!=="Remove")requireDemo(previewRoles.slice(3).includes(b.role));
+      requireDemo(me==="Owner"||![member?.role,b.role].some(r=>["Manager","Company Admin"].includes(r)));
+      if(a==="Invite"){requireDemo(!member,"Already on the team.");account.members.push({email:b.email,role:b.role,status:"Invited"})}
+      else{requireDemo(member);if(a==="Role")member.role=b.role;else account.members.splice(account.members.indexOf(member),1)}
+    }else if(a==="EditAccount"||a==="Rename"){
+      requireDemo(me==="Owner"&&b.name?.trim());account.name=session.accounts[0].name=b.name;
+      if(a==="EditAccount")account.profile={phone:b.phone,address:b.address,billingEmail:b.billingEmail};
+      account.accountRevision++;
+    }else if(a==="Logo"){
+      requireDemo(me==="Owner");if(!b.previewOnly)account.demoLogo=b.image?"data:image/png;base64,"+b.image:"";
+    }else if(["Request","Subscribe","Cancel"].includes(a)){
+      requireDemo(me==="Owner");
+      if(a==="Request")account.quote={name:account.name,price:null};
+      else if(a==="Cancel")account.renew=false;
+      else{
+        requireDemo(Object.hasOwn(plans,b.plan)&&b.plan!=="Enterprise");const plan=plans[b.plan];
+        requireDemo(plan.seats>=account.members.length+1,"Remove staff before switching to this plan.");
+        Object.assign(account,{effective:b.plan,tier:Object.keys(plans).indexOf(b.plan)+1,cap:plan.cap,limit:plan.seats,renew:true});
+      }
+      account.accountRevision++;
+    }else if(a==="GPS"){
+      requireDemo(p?.status==="Dispatched"&&(can("Dispatch")||me==="Driver"&&p.d.driver===email));
+      p.d.gps={lat:b.lat,lng:b.lng,t:now};
+    }else if(a==="ShipmentMap"){
+      requireDemo(p&&hasPage(me,27));return p.d.from==="Dar es Salaam"&&p.d.to==="Arusha"?{a:[39.28,-6.81],b:[36.68,-3.37],route:{distance:640000,duration:36000,geometry:{type:"LineString",coordinates:[[39.28,-6.81],[38.92,-6.62],[38.35,-5.17],[37.72,-4.09],[37.34,-3.35],[36.68,-3.37]]}}}:{route:null};
+    }else if(a==="DeleteAccount"){
+      requireDemo(me==="Owner"&&b.confirmName===account.name&&b.acknowledged);
+      window.location.replace("/dashboard?preview=all");
+    }else throw Error("This action requires a live account.");
+    if(me==="Owner")account.audit.unshift({stamp:now,actor:email,detail:a+" · "+(b.id||b.name||name)});
+    return {ok:true};
   };
 }
 const guestStore=guestRole && guestRole!=="all"?sampleStore(guestRole):null;
@@ -291,7 +424,7 @@ function AccessForm({initial="login",selected=""}){
         {problem&&<p role="alert">{problem}</p>}
         <button disabled={busy} className="primary">{busy?"Please wait…":({login:"Sign in",register:"Request activation",forgot:"Request recovery code",activate:"Activate and sign in",reset:"Save new password"})[mode]}<ArrowRight size={17}/></button>
       </form>
-      {mode==="login" && <button type="button" className="guestLaunch" onClick={()=>location.assign("/dashboard?preview=all")}><LayoutDashboard size={18}/>Demo Accounts<ArrowRight size={17}/></button>}
+      {mode==="login" && <button type="button" className="guestLaunch" onClick={()=>window.location.assign("/dashboard?preview=all")}><LayoutDashboard size={18}/>Demo Accounts<ArrowRight size={17}/></button>}
       <div className="accessLinks">
         {mode==="login"?<button className="link" onClick={()=>window.location.assign("/signup")}>Create account</button>:<button className="link" onClick={()=>window.location.assign("/login")}>Back to sign in</button>}
         {(mode==="forgot"||registration||mode==="login")&&<button className="link" onClick={()=>chooseMode(mode==="forgot"?"reset":"activate")}>{mode==="forgot"?"I have a recovery code":"I have an activation code"}</button>}
@@ -342,24 +475,19 @@ function WarehouseLoader() {
 }
 
 function DemoAccounts({guest=false}){
-  const [pending,setPending]=state(""),[error,warn]=state("");
-  async function launch(role){
-    if(guest){location.assign("/dashboard?preview="+encodeURIComponent(role));return}
-    setPending(role);
-    try{await request("",{auth:"demo",role});location.replace("/dashboard")}
-    catch(e){warn(e.message);setPending("")}
+  function launch(role){
+    window.location.assign("/dashboard?preview="+encodeURIComponent(role)+(guest?"":"&returnAdmin=1"));
   }
   return <section className="pad rolePicker" style={{maxWidth:680,margin:"4vh auto"}}>
-    <h1>Demo accounts</h1>{guest?<><p>Choose a dashboard to explore with fictional shipments and staff. This preview is read-only.</p><button onClick={()=>location.assign("/login")}>Back to sign in</button></>:<>
-    <p>Explore each dashboard with sample data. Changes persist in the demo workspaces. Use fictional information only.</p>
-    <button onClick={()=>location.assign("/dashboard")}>Return to Super Admin</button></>}
-    {error && <p role="alert">{error}</p>}
+    <h1>Demo accounts</h1>{guest?<><p>Try shipments, bin assignments and role permissions with fictional data. Exiting or refreshing resets your demo.</p><button onClick={()=>window.location.assign("/login")}>Back to sign in</button></>:<>
+    <p>Explore each dashboard with sample data. Exiting or refreshing resets the demo. Use fictional information only.</p>
+    <button onClick={()=>window.location.assign("/dashboard")}>Return to Super Admin</button></>}
     <div className="roleGrid">{previewRoles.map(role=>
-      <button key={role} disabled={!!pending} onClick={()=>launch(role)}><b>{role}</b><small>{pending===role?"Opening…":role==="Customer"?"Track DEMO-1001":role==="Agent"?"Demo agency":role==="Company"?"Demo company owner":"Demo company staff"}</small></button>)}</div>
+      <button key={role} onClick={()=>launch(role)}><b>{role}</b><small>{role==="Customer"?"Track DEMO-1001":role==="Agent"?"Demo agency":role==="Company"?"Demo company owner":"Demo company staff"}</small></button>)}</div>
   </section>
 }
 function DemoReturn({session}){
-  if(session.preview)return <button onClick={()=>location.replace("/dashboard?preview=all")}><LayoutDashboard/>Exit demo · {session.demo}</button>;
+  if(session.preview)return <button onClick={()=>window.location.replace(new URLSearchParams(window.location.search).has("returnAdmin")?"/dashboard?demo=1":"/dashboard?preview=all")}><LayoutDashboard/>Exit demo · {session.demo}</button>;
   return session.demo?<button onClick={async()=>{try{await request("",{auth:"gateway"});location.replace("/dashboard?demo=1")}catch(e){alert(e.message)}}}>Exit demo · {session.demo}</button>:null;
 }
 export function WarehouseApp() {
@@ -643,7 +771,18 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     [picked, mark] = state<string[]>([]);
   useEffect(() => {
     if (!watch) return;
-    if(session.preview){track("");tell("Live GPS is disabled in demo mode.");return}
+    if(session.preview){
+      let i=0,closed=false;
+      const tick=async()=>{
+        try{
+          await request(firm,{action:"GPS",id:watch,lat:-6.81+0.019*i,lng:39.28-0.036*i});
+          i=(i+1)%11;
+          if(!closed)await refresh();
+        }catch{if(!closed)track("")}
+      };
+      tick();const timer=setInterval(tick,4000);
+      return ()=>{closed=true;clearInterval(timer)};
+    }
     if (!navigator.geolocation) {
       tell("Location is not supported on this device.");
       track("");
@@ -885,7 +1024,6 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     e.preventDefault();
     wait(true);
     error("");
-    if(session.preview){wait(false);error("Read-only demo. Sign in to update shipments.");return}
     let form = Object.fromEntries(new FormData(e.target)),
       u = existing ? data.find((a) => a.id === existing) : unit;
     let action = ["Pick", "Release", "Dispatch"].includes(modal)
@@ -894,10 +1032,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         ? "Store"
         : "Receive";
     try {
-      let r = await fetch("/api/store", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...roleHeaders(firm) },
-        body: JSON.stringify({
+      await request(firm,{
           firm,
           ...form,
           register: modal === "Create shipment",
@@ -905,14 +1040,8 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
           history: existing ? u?.history : snapshot,
           action,
           spot: destination || null,
-        }),
       });
-      let result = await r.json();
       await refresh();
-      if (!r.ok) {
-        error(result.error);
-        return;
-      }
       show("");
       if (destination) locate(destination);
       else if (action === "Receive")
@@ -929,8 +1058,8 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
               }[action],
       );
       setTimeout(() => tell(""), 3000);
-    } catch {
-      error("Could not confirm the change. Check your connection and refresh.");
+    } catch (e) {
+      error(e.message || "Could not confirm the change. Check your connection and refresh.");
     } finally {
       wait(false);
     }
@@ -1105,7 +1234,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         {problem && <Accounts {...{ session, firm, load }} />}
       </section>
     );
-  const logo=account.logo ? "/api/store?firm="+encodeURIComponent(firm)+"&logo="+account.logo : "";
+  const logo=session.preview ? account.demoLogo||"" : account.logo ? "/api/store?firm="+encodeURIComponent(firm)+"&logo="+account.logo : "";
   const logoImage=logo ? <img className="businessLogo" src={logo} alt={account.name}/> : null;
   const roles = [
     "Viewer",
@@ -1407,7 +1536,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                 }
                 onClick={() => track(watch ? "" : unit.id)}
               >
-                {watch ? "Stop sharing GPS" : "Share this device’s GPS"}
+                {watch ? "Stop sharing GPS" : guestRole?"Simulate GPS":"Share this device’s GPS"}
               </button>
               <form
                 onSubmit={(e) => {
@@ -1548,7 +1677,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         </div>
 
         <DemoReturn session={session}/>
-        {session.admin && <button onClick={()=>location.assign("/dashboard?demo=1")}><Users/>Demo accounts</button>}
+        {session.admin && <button onClick={()=>window.location.assign("/dashboard?demo=1")}><Users/>Demo accounts</button>}
         {line(dashboard,LayoutDashboard,activeRole==="Owner"?(agent?"Agent Dashboard":"Company Dashboard"):activeRole+" Dashboard")}
         <h6>{activeRole==="Super Admin"?"Platform":activeRole}</h6>
         {can("Receive") && button("Create Shipment",Plus,()=>open("Create shipment"))}
@@ -1559,7 +1688,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         {line(22,Bell,"Notifications")}
         <button onClick={()=>open("Dashboard view")}><UserRoundCog/>Dashboard view</button>
         {!links.includes(23) && line(23,Settings2,"Settings")}
-        {session.preview?<button onClick={()=>location.assign("/login")}><ArrowRight/>Back to sign in</button>:<button onClick={signOut}><ArrowRight/>Sign out</button>}
+        {session.preview?<button onClick={()=>window.location.assign("/login")}><ArrowRight/>Back to sign in</button>:<button onClick={signOut}><ArrowRight/>Sign out</button>}
       </aside>
       {menu && <div className="shade" onClick={() => toggle(false)} />}
 
@@ -1696,7 +1825,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
           )}
           {watch && (
             <button onClick={() => track("")}>
-              Sharing GPS for {watch} · Keep this page open · Stop sharing
+              {guestRole?"Simulating":"Sharing"} GPS for {watch} · Keep this page open · Stop sharing
             </button>
           )}
 
@@ -3642,7 +3771,7 @@ function RouteView({firm,id,gps,from,to,large,onTime}){
   return <div className={"routePanel globalMap"+(full?" fullscreen":"")}>
     <Streets {...{view,gps,full,resize}}/>
     <div className="mapReadout">
-      <div><b>{gps?(Date.now()-gps.t<90000?"Live GPS":"Last GPS")+" · "+fmt(gps.t):"Planned route · No GPS shared"}</b>
+      <div><b>{guestRole?"Simulated route · ":""}{gps?(Date.now()-gps.t<90000?(guestRole?"Demo GPS":"Live GPS"):"Last GPS")+" · "+fmt(gps.t):"Planned route · No GPS shared"}</b>
       <small>{loading?"Updating route…":route?(route.distance/1000).toFixed(1)+" km · "+journeyTime(route.duration)+" · ETA "+arrival(route.duration,view.stamp):!start||!to?"Both endpoints are required for an ETA.":"No road estimate. Check pickup and delivery addresses."}</small></div>
       <button disabled={loading} onClick={()=>again(n=>n+1)}>Refresh route</button>
     </div>
@@ -3678,7 +3807,7 @@ function DeliveryTracking({firm,data,open,watch,track,canShare}){
         <section className="tripInfo">
           <div className="tripTop"><b><Truck/>{d.vehicle||"Vehicle unassigned"}</b><button className="link" onClick={()=>open("Package details",active)}>Details</button></div>
           <small>{active.id} · {active.customer}</small>
-          {tab===1&&canShare&&<button className="tripShare" disabled={!!watch&&watch!==active.id} onClick={()=>track(watch?"":active.id)}><LocateFixed/>{watch===active.id?"Stop sharing GPS":watch?"Sharing on another trip":"Share this device’s GPS"}</button>}
+          {tab===1&&canShare&&<button className="tripShare" disabled={!!watch&&watch!==active.id} onClick={()=>track(watch?"":active.id)}><LocateFixed/>{watch===active.id?"Stop sharing GPS":watch?"Sharing on another trip":guestRole?"Simulate GPS":"Share this device’s GPS"}</button>}
           {d.driver&&<a href={"mailto:"+encodeURIComponent(d.driver)}>{d.driver}</a>}
           <div className="tripTabs">{["Activity","Upcoming trips"].map((s,i)=><button key={s} aria-pressed={panel===i} onClick={()=>show(panel===i?-1:i)}>{s}</button>)}</div>
           <div className="tripEvents" hidden={panel===-1}>{panel===0?JSON.parse(active.history).slice().reverse().map((h,i)=><div key={i}>{h.label}<small>{fmt(h.t)}</small></div>):upcoming.length?upcoming.map(a=><button className="link" key={a.id} onClick={()=>{search("");choose(0);select(a.id);show(0)}}>{a.id} · {a.d?.to||a.customer}</button>):<small>No upcoming trips assigned.</small>}</div>
@@ -3704,7 +3833,7 @@ function Portal({ session, back, load, enter }) {
       <DemoReturn session={session}/>
       {["Customer dashboard","My shipments","Settings"].map((name,i)=><button key={name} className={panel===i?"active":""} onClick={()=>{selectPanel(i);showDrawer(false)}}>{i===0?<LayoutDashboard/>:i===1?<Package/>:<Settings2/>}{name}</button>)}
       <button onClick={()=>{showDrawer(false);selectPanel(3)}}><UserRoundCog/>Dashboard view</button>
-      {session.preview?<button onClick={()=>location.assign("/login")}><ArrowRight/>Back to sign in</button>:<button onClick={signOut}><ArrowRight/>Sign out</button>}
+      {session.preview?<button onClick={()=>window.location.assign("/login")}><ArrowRight/>Back to sign in</button>:<button onClick={signOut}><ArrowRight/>Sign out</button>}
     </aside>
     {drawer && <div className="shade" onClick={()=>showDrawer(false)}/>}
     <main><article className="portal">

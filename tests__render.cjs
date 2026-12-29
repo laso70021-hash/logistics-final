@@ -148,3 +148,36 @@ console.log("Customer dashboard chooser and settings verified")
  }
  console.log("14 guest previews, local isolation and write restrictions passed")
 }
+{
+ const {sampleStore,previewRoles}=load("app/page.tsx")
+ for(const role of previewRoles){
+   const store=sampleStore(role),session=store(),firm=session.accounts[0]?.id||session.providers[0].id
+   const get=()=>store(firm),send=(action,params={})=>store(firm,{action,...params})
+   const id='QA-100',create=()=>send('Receive',{register:true,id,customer:"Demo",product:"Tea",weight:3})
+   const allowed=permissions[session.accounts[0]?.role]||[]
+   if(allowed.includes('Receive')){
+     create();assert.throws(create)
+     assert.equal(get().parcels[0].status,'Registered')
+   }else assert.throws(create)
+   if(allowed.includes('Store')){
+     const move=(action,spot)=>send(action,{id,history:get().parcels[0].history,spot})
+     move('Stage');move('Stage');move('Store','R01-B01')
+     assert.equal(get().parcels[0].spot,'R01-B01')
+     assert.throws(()=>send('Store',{id:'DEMO-1001',spot:'R01-B01',history:get().parcels[1].history}))
+     move('Store','R01-B02');move('Pick');move('Stage')
+     assert.equal(get().parcels[0].status,'Packed')
+     if(allowed.includes('Dispatch')){move('Dispatch');assert.equal(get().parcels[0].status,'Dispatched')}
+     else assert.throws(()=>move('Dispatch'))
+     send('BinCard',{bin:'R01-B02',revision:0,label:'Tea',storage:'Dry'});assert.equal(get().binCards.length,1)
+   }else assert.throws(()=>send('Store',{id:'DEMO-1001',spot:'R01-B01',history:role==='Customer'?'':get().parcels.at(-1).history}))
+   if(role==="Customer"){send("Service",{type:"Pickup",name:"Test",notes:"Please collect"});assert.equal(store().requests.length,1)}
+   if(role==="Driver"){send("Deliver",{id:"DEMO-1001",proof:"Signed"});assert.equal(get().parcels[0].status,"Delivered")}
+   if(role==="Accountant"){send("Settle",{id:"DEMO-1001",reference:"TEST"});assert.equal(get().parcels[0].d.paid,"TEST")}
+   if(role==="Dispatcher"){send("Allocate",{id:"DEMO-1001",vehicle:"demo-van"});assert.equal(get().parcels[0].d.vehicle,"Van 01")}
+   if(role==="Customer Service"){send("Resolve",{id:get().ops[0].id,status:"Closed"});assert.equal(get().ops[0].status,"Closed")}
+   const fresh=sampleStore(role)
+   if(role==="Customer")assert.equal(fresh().requests.length,0)
+   else{assert.equal(fresh(firm).parcels.length,1);assert.equal(fresh(firm).binCards.length,0)}
+ }
+ console.log("Interactive demos passed for all 14 roles, including resets, permissions and occupied bins")
+}
