@@ -1,6 +1,6 @@
 const requireHere=require('module').createRequire(process.cwd()+'/package.json'),ts=requireHere('typescript'),react=requireHere('react'),render=requireHere('react-dom/server').renderToStaticMarkup,fs=require('fs'),assert=require('assert')
 function load(path){
-let source=fs.readFileSync(path,'utf8').replace('export default function App','export {Workspace,Paper,DocumentCenter,ScanLog,Portal};function App')
+let source=fs.readFileSync(path,'utf8').replace('export default function App','export {Workspace,Paper,DocumentCenter,ScanLog,Portal,WebsiteEditor};function App')
 let code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
 let out={};new Function('exports','require',code)(out,p=>p==='./plans'?load('app/plans.ts'):p==='react'?{...react,useState:v=>[idx in values?values[idx++]:more(v),()=>{}]}:requireHere(p));return out}
 let idx,values;function more(v){idx++;return v}
@@ -97,4 +97,24 @@ module.exports.assertLanding=function(session,account,expected){
   if(!account)assert(!markup.includes('Warehouse Map'))
   if(expected!=='Super Admin')assert(!markup.includes('Billing Admin'))
   if(expected==='Driver')assert(!markup.includes('UNASSIGNED'))
+}
+
+// Private v18 review. Check entry pages without submitting any live data.
+{
+  const {Website,SignPage,WebsiteEditor}=load('app/page.tsx')
+  const check=(component,props,strings)=>{
+    idx=0
+    values=[]
+    const html=render(react.createElement(component,props))
+    for(const expected of strings)assert(html.includes(expected),expected)
+  }
+  check(Website,{},['/darkLogo.webp','/lightLogo.webp','/darkIcon.webp','/lightIcon.webp','href="/signup"','href="/login"','Open menu'])
+  check(Website,{page:'pricing'},['TZS 49,000','TZS 999,000','/signup?plan=Business'])
+  check(Website,{page:'product'},['Assign sample package'])
+  check(Website,{page:'help'},['Search help'])
+  check(SignPage,{initial:'register'},['Company','Agent','Staff','Customer','Request activation'])
+  check(SignPage,{initial:'login'},['Forgot password?','Sign in','Create account'])
+  check(SignPage,{initial:'forgot'},['Request recovery code'])
+  check(WebsiteEditor,{},['Edit website','View site'])
+  console.log('Website, account pages and editor entry passed')
 }
