@@ -9,8 +9,8 @@ globalThis.env={WAREHOUSE_OWNER:'admin@test.example',DB:{prepare:stmt,batch:x=>x
 const code=readFileSync('app/plans.ts','utf8')+'\n'+readFileSync('app/api/store/route.ts','utf8').split('\n').slice(2).join('\n')
 const api=await import('data:text/javascript,'+encodeURIComponent(stripTypeScriptTypes(code)))
 let n=0
-async function call(u,firm,body,status=200){
-let r=await api.GET(new Request('https://site.test/api/store'+(firm?'?firm='+firm:''),{method:body?'POST':'GET',headers:{'content-type':'application/json',...u?{'oai-authenticated-user-id':u,'oai-authenticated-user-email':u==='a'?'admin@test.example':u+'@test.com'}:{}},body:body?JSON.stringify({...body,firm}):undefined}))
+async function call(u,firm,body,status=200,active=''){
+let r=await api.GET(new Request('https://site.test/api/store'+(firm?'?firm='+firm:''),{method:body?'POST':'GET',headers:{...active?{'X-Workspace-Role':active}:{},'content-type':'application/json',...u?{'oai-authenticated-user-id':u,'oai-authenticated-user-email':u==='a'?'admin@test.example':u+'@test.com'}:{}},body:body?JSON.stringify({...body,firm}):undefined}))
 let j=await r.json();assert.equal(r.status,status,JSON.stringify([u,body,j.error]));n++;return j}
 await call('',null,null,401)
 await call('a')
@@ -27,6 +27,20 @@ await call(u,f,{action:'Join'})
 await call(u,f,{action:'Subscribe',plan:'Business'},403)
 }
 await owner({action:'Invite',role:'Viewer',email:'e@test.com'},409)
+for (const r of ['Owner','Manager','Viewer','Driver','Warehouse Manager','Branch Manager','Dispatcher','Company Admin','Customer Service','Warehouse Operator','Operator','Accountant']){
+  const view=await call('a','main',null,200,r)
+  assert.equal(view.me,r)
+  assert.equal(view.admin,false)
+  if(r!=='Owner')assert.equal(view.bills.length,0)
+}
+await call('a','main',rec,403,'Viewer')
+await call('a','main',{action:'Subscribe',plan:'Business'},403,'Manager')
+await call('a','main',null,403,'Super Admin')
+await call('c',f,null,403,'Owner')
+await call('c',f,null,403,'Manager')
+await call('b','main',null,403,'Owner')
+assert.equal((await call('a','main')).admin,true)
+assert.equal((await call('c',f)).me,'Viewer')
 await call('c',f,{...rec,id:'C',spot:null},403)
 await call('d',f,{...rec,id:'D',spot:null})
 const card={action:'BinCard',bin:'R01-B01',label:'Fragile',storage:'Dry',notes:'Keep upright',revision:0}
@@ -283,3 +297,16 @@ assert(!JSON.stringify(road).includes('private'))
 await call('readonly2',tenant,{action:'Road',id:'A'},403)
 globalThis.fetch=origFetch
 console.log(n,'total requests including documents, plan limits, scan log, routing and branding')
+for(const r of ['Owner','Manager','Viewer','Driver','Warehouse Manager','Branch Manager','Dispatcher','Company Admin','Customer Service','Warehouse Operator','Operator','Accountant']){
+ const view=await call('a','main',null,200,r)
+ assert(!view.admin && !view.directory.length && !view.queue.length)
+ if(r!=='Owner')assert(!view.profile && !view.bills.length)
+ if(!['Owner','Manager','Company Admin'].includes(r)){
+   assert.equal(view.members.length,0)
+   await call('a','main',{action:'Invite',email:'qa@example.com',role:'Viewer'},403,r)
+ }
+ if(!['Owner','Manager','Company Admin','Accountant'].includes(r))assert(view.parcels.every(p=>!p.d.charge&&!p.d.paid))
+ if(['Driver','Accountant','Viewer'].includes(r))await call('a','main',{...rec,id:'BLOCKED'},403,r)
+ await call('a','main',{action:'Inspect',id:'main'},403,r)
+}
+console.log(n+' requests passed including the full role matrix')

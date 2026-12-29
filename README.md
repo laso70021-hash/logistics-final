@@ -1,6 +1,6 @@
 # Swahivo Warehouse
 
-Download and extract Swahivo-Warehouse-v9.zip for the complete project tree. The readable source files here also use double underscores as directory separators. Run node setup.mjs once in a fresh clone to restore the runtime source tree from those files. Use the archive for the full optional UI component library.
+Download and extract Swahivo-Warehouse-v11.zip for the complete project tree. The readable source files here also use double underscores as directory separators. Run node setup.mjs once in a fresh clone to restore the runtime source tree from those files. Use the archive for the full optional UI component library.
 
 # Swahivo Warehouse
 
@@ -44,3 +44,9 @@ Road routing uses the server environment variable MAPBOX_PUBLIC_TOKEN. Routing r
 ## Document output and branding
 
 Choose a logo on the dashboard. Test upload temporarily writes the image, verifies its contents, then removes the test copy. Save logo applies it to the workspace. Document preview, A4 printing and Download PDF share a paginated layout. PDF downloads use raster pages. Run node tests/print.cjs /tmp/samples to generate all 84 combinations and six multi-page stress samples.
+
+## Role switching
+
+The profile menu and Switch role open the role picker. An owner can use a restricted workspace role in the current tab. These actions affect real records. Staff can switch between their assigned memberships and their customer portal. The server checks the owner identity before accepting a role override. Each role opens on its dashboard. Warehouse Map is available in inventory roles. Drivers see assigned shipments, and customers see shipments linked to their signed-in email. Operational roles including Branch Manager cover the current business across its branches.
+
+Run node tests/render.cjs and node tests/warehouse.mjs to check dashboard visibility, API permissions and core workflows.

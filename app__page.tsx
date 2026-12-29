@@ -91,23 +91,27 @@ function Carton({ full }) {
     </svg>
   );
 }
-import { validLayout, defaultLayout, plans, permissions, papers, designs, totals } from "./plans";
+import { validLayout, defaultLayout, plans, permissions, papers, designs, totals, workspaces, hasPage } from "./plans";
 const money = (n) => "TZS " + n.toLocaleString("en-US");
 const date = (n) =>
   new Date(n).toLocaleDateString("en-GB", {
     dateStyle: "medium",
     timeZone: "Africa/Dar_es_Salaam",
   });
-async function request(firm = "", body = null) {
+function roleHeaders(firm) {
+  const role=firm && sessionStorage.getItem("workspaceRole:"+firm);
+  return role ? {"X-Workspace-Role":role} : {};
+}
+async function request(firm = "", body = null, context=firm) {
   let r = await fetch(
     "/api/store" + (firm ? "?firm=" + encodeURIComponent(firm) : ""),
     body
       ? {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...(["Service","Join"].includes(body.action)?{}:roleHeaders(context)) },
           body: JSON.stringify({ ...body, firm }),
         }
-      : { cache: "no-store" },
+      : { cache: "no-store", headers:roleHeaders(firm) },
   ).catch(()=>{throw Error("Connection unavailable. Try again.")});
   const value = await r.json().catch(()=>{throw Error("Connection unavailable. Try again.")});
   if (!r.ok) throw new Error(value.error || "Please try again.");
@@ -115,9 +119,17 @@ async function request(firm = "", body = null) {
 }
 export default function App() {
   const [customer, view] = state(false);
+  const [returning,setReturning]=state(false);
   const [session, save] = state<any>(null),
     [firm, switchTo] = state(""),
     [message, warn] = state("");
+  const [roleVersion,changeRole]=state(0);
+  function switchRole(role) {
+    const key="workspaceRole:"+firm;
+    if(role)sessionStorage.setItem(key,role);
+    else sessionStorage.removeItem(key);
+    setReturning(false);changeRole(n=>n+1);
+  }
   async function load(next = "") {
     try {
       const v = await request();
@@ -139,12 +151,12 @@ export default function App() {
     load();
   }, []);
   if (customer && session)
-    return <Portal session={session} load={load} back={() => view(false)} />;
+    return <Portal session={session} load={load} back={(picker=false) => {setReturning(picker===true);view(false)}} />;
   if (firm)
     return (
       <Workspace
-        key={firm}
-        {...{ session, firm, load }}
+        showPicker={returning} key={firm+":"+roleVersion}
+        {...{ session, firm, load, switchRole }}
         portal={() => {
           load();
           view(true);
@@ -240,7 +252,7 @@ function Accounts({ session, firm, load }) {
     </>
   );
 }
-function Workspace({ firm, session, load, portal }) {
+function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
   const [account, update] = state<any>(null),
     [problem, block] = state("");
   const can = (a) =>
@@ -253,7 +265,7 @@ function Workspace({ firm, session, load, portal }) {
     error("");
     try {
       const target = action.startsWith("Admin") ? accountDraft.id : firm;
-      await request(target, { action, ...fields });
+      await request(target, { action, ...fields }, firm);
       if (action.startsWith("Admin") || action === "State") {
         detail(null);
         await load(action === "AdminDeleteAccount" && target === firm ? "main" : firm);
@@ -280,10 +292,10 @@ function Workspace({ firm, session, load, portal }) {
 
   const [snapshot, remember] = state("");
   const [data, set] = state<any[]>([]),
-    [page, go] = state(1),
+    [currentPage, go] = state<number|null>(null),
     [sel, select] = state(base[0]),
     [q, query] = state(""),
-    [modal, show] = state(""),
+    [modal, show] = state(showPicker?"Switch role":""),
     [focus, pick] = state(""),
     [zoom, z] = state(1),
     [big, expand] = state(false),
@@ -338,8 +350,14 @@ function Workspace({ firm, session, load, portal }) {
       window.removeEventListener("keydown", key);
     };
   }, []);
+  const activeRole=account?.admin?"Super Admin":account?.me;
+  const dashboard=account?.admin?12:0;
+  const visible=i=>hasPage(activeRole,i) || (account?.admin && hasPage(account.me,i));
+  const page=currentPage!==null && visible(currentPage)?currentPage:dashboard;
+  const [intro,links]=workspaces[activeRole]||["",[]];
+  const roleHome=page===0 && account?.me!=="Owner";
   const [area, chooseArea] = state("WH001-F01"),
-    [expanded, fold] = state(true),
+
     [zones, zone] = state(true),
     [path, paths] = state(false),
     [racks, rack] = state(true),
@@ -598,7 +616,7 @@ function Workspace({ firm, session, load, portal }) {
     try {
       let r = await fetch("/api/store", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...roleHeaders(firm) },
         body: JSON.stringify({
           firm,
           ...form,
@@ -658,10 +676,10 @@ function Workspace({ firm, session, load, portal }) {
     .filter((a) => !filter || a.status === filter || a.customer === filter);
   let hits = [
     ...data.filter(match),
-    ...free.filter((c) => match({ spot: c })).map((spot) => ({ spot })),
+    ...(visible(1)?free.filter((c) => match({ spot: c })).map((spot) => ({ spot })):[]),
   ].slice(0, 8);
   function result(a) {
-    a.spot ? locate(a.spot) : open("Package details", a);
+    a.spot && visible(1) ? locate(a.spot) : open("Package details", a);
   }
   function csv() {
     let file = new Blob([
@@ -802,6 +820,7 @@ function Workspace({ firm, session, load, portal }) {
     return (
       <section className="welcome pad">
         <h3>{problem || "Opening warehouse…"}</h3>
+        {problem && <button onClick={()=>switchRole("")}>Return to assigned role</button>}
         {problem && <Accounts {...{ session, firm, load }} />}
       </section>
     );
@@ -819,6 +838,10 @@ function Workspace({ firm, session, load, portal }) {
     "Branch Manager",
     ...(can("Billing") ? ["Manager", "Company Admin"] : []),
   ];
+  const assigned=session.accounts.find(a=>a.id===firm);
+
+  const ownerAccess=assigned?.role==="Owner";
+  const roleChoices=ownerAccess ? [...(session.admin?["Super Admin"]:[]),"Owner",...Object.keys(permissions).filter(r=>r!=="Owner")] : [account.me];
   function invoices(items, admin) {
     return (
       <section className="pad manage">
@@ -919,7 +942,7 @@ function Workspace({ firm, session, load, portal }) {
         ["Awaiting Putaway", pending.length, Clock3, 3],
         ["Available Locations", free.length, Grid2X2, 1],
         ["Occupied Locations", inBin.length, Boxes, 1],
-        ["Pending Picks", ready.length, ShoppingCart, 4],
+        ["Ready for dispatch", ready.length, ShoppingCart, 4,"Ready for dispatch"],
       ]
     : page === 12
       ? [
@@ -1007,7 +1030,7 @@ function Workspace({ firm, session, load, portal }) {
   const target = accountDraft?.id && ["Manage account","Edit account","Delete account","Upgrade","Downgrade","Suspend","Reactivate"].includes(modal) ? accountDraft : null;
   const submitAccount = (action,fields) => manage((target ? "Admin" : "")+action,
     {...fields, revision:accountDraft.revision});
-  const title =
+  const title = page===12 ? "Super Admin Dashboard" : roleHome ? activeRole+" Dashboard" :
     page === 0
       ? agent
         ? "Agent Dashboard"
@@ -1028,7 +1051,7 @@ function Workspace({ firm, session, load, portal }) {
             "Subscription",
             "Billing Admin",
           ][page];
-  const line = (i, I, name, sub = false) => (
+  const line = (i, I, name, sub = false) => visible(i) && (
     <button
       key={name}
       className={(page === i ? "active " : "") + (sub ? "sub" : "")}
@@ -1044,6 +1067,12 @@ function Workspace({ firm, session, load, portal }) {
       {label}
     </button>
   );
+  const icons=[LayoutDashboard,Box,Package,ArrowDownToLine,Boxes,Users,History,ChartColumn,Building2,Users,CreditCard,ReceiptText,LayoutDashboard,Truck,Truck,PackageOpen,Truck,Map,CreditCard,Building2,Grid2X2,Grid2X2,Bell,Settings2,Users,ReceiptText,Settings2,LocateFixed,ReceiptText];
+  const navName=i=>({0:"Workspace overview",1:"Warehouse Map",2:activeRole==="Driver"?"My shipments":"Shipments",3:"Receiving & Putaway",4:"Transfers & Picking",5:"Customers",6:"Stock Movements",7:"Reports & Analytics",8:"Businesses",9:"Users & Permissions",10:"Subscription",11:"Billing Admin",14:activeRole==="Driver"?"My deliveries":"Delivery Management",23:"Settings",24:"Service requests"}[i]||specials[i-12]);
+  const counts={1:inBin.length,2:data.length,3:pending.length,4:ready.length,5:new Set(data.map(a=>a.customer)).size,6:events.length,9:account.members.length,13:data.filter(a=>["Registered","Picked up"].includes(a.status)).length,14:delivered.length,15:records("Storage").length,16:vehicles.length,17:records("Route").length,18:data.filter(a=>a.d?.charge&&!a.d.paid).length,19:floors.length,20:8,21:records("Count").length,24:records("Support").filter(a=>a.status==="Open").length,25:records("Rate").length,27:moving.length};
+  const countNames={1:"In storage",2:activeRole==="Driver"?"Assigned shipments":"Shipments",3:"Awaiting putaway",4:"Ready for dispatch",6:"Movements",9:"Staff & invites",13:"Pickup queue",14:"Delivered",16:"Active vehicles",19:"Floors",20:"Racks per floor",24:"Open requests",25:"Rates",27:"In transit"};
+  const tiles=links.filter(i=>Object.hasOwn(counts,i)).slice(0,4).map(i=>[countNames[i]||navName(i),counts[i],icons[i],i]);
+  if(activeRole==="Accountant")tiles[0]=["Unpaid invoices",counts[18],ReceiptText,18];
   const group = {
     13: "Pickup",
     14: "Delivery",
@@ -1083,7 +1112,7 @@ function Workspace({ firm, session, load, portal }) {
           Invoice · {money(unit.d.charge)} · {unit.d.paid ? "Paid" : "Due"}
         </p>
       )}
-      {unit.status === "Dispatched" && (
+      {visible(27) && unit.status === "Dispatched" && (
         <>
           <Geo firm={firm} id={unit.id} gps={unit.d?.gps} from={unit.d?.from} to={unit.d?.to} />
           {(can("Dispatch") || account.me === "Driver") && (
@@ -1171,7 +1200,7 @@ function Workspace({ firm, session, load, portal }) {
           )}
         </details>
       )}
-      {manager && (
+      {manager && visible(5) && (
         <details>
           <summary>Customer access</summary>
           <form
@@ -1242,78 +1271,16 @@ function Workspace({ firm, session, load, portal }) {
           </span></>}
         </div>
 
-        {line(0, LayoutDashboard, agent ? "Agent Dashboard" : "Dashboard")}
-        {!isMap && <h6>Operations</h6>}
-        {line(2, Package, "Shipments")}
-        {!isMap &&
-          can("Receive") &&
-          button("Create Shipment", Plus, () => open("Create shipment"))}
-        {!isMap && line(13, Truck, "Pickup Management")}
-        {!isMap && line(14, Truck, "Delivery Management")}
-        <button
-          className={isMap ? "active" : ""}
-          onClick={() => fold(!expanded)}
-        >
-          <Warehouse />
-          {isMap ? "Warehouse" : "Warehouse Management"}
-          <ChevronDown />
-        </button>
-        {expanded && (
-          <>
-            {line(7, ChartColumn, "Overview", true)}
-            {line(1, Box, "Warehouse Map", true)}
-            {manager && line(20, Grid2X2, "Map Designer", true)}
-            {button(
-              "Racks & Bins",
-              Layers,
-              () => {
-                route(1);
-                expand(true);
-              },
-              true,
-            )}
-            {line(3, ArrowDownToLine, "Receiving & Putaway", true)}
-            {button(
-              "QR Labels & Scanner",
-              ScanLine,
-              () => open("Scan QR"),
-              true,
-            )}
-            {button(
-              "Locate Package",
-              MapPin,
-              () => {
-                toggle(false);
-                document.getElementById("search")?.focus();
-              },
-              true,
-            )}
-            {line(4, Boxes, "Transfers & Picking", true)}
-            {line(21, Grid2X2, "Cycle Counts", true)}
-            {line(6, History, "Stock Movements", true)}
-            {line(15, PackageOpen, "Storage Bookings", true)}
-          </>
-        )}
-        {line(5, Users, "Customers")}
-        {line(16, Truck, "Drivers & Vehicles")}
-        {line(17, Map, "Routes & Coverage")}
-        {line(27, LocateFixed, "Live Tracking")}
-        {line(26, Settings2, "Fleet Maintenance")}
-        <h6>Finance</h6>
-        {account.canPaper && line(28,ReceiptText,"Document Center")}
-        {line(25, ReceiptText, "Quotes & Pricing")}
-        {line(18, CreditCard, "Invoices & Payments")}
-        {line(7, ChartColumn, "Reports & Analytics")}
-        <h6>System</h6>
-        {account.admin && line(12, LayoutDashboard, "Super Admin")}
-        {line(19, Building2, "Branches")}
-        {can("Team") && line(9, Users, "Users & Permissions")}
-        {line(8, Building2, "Businesses")}
-        {can("Billing") && line(10, CreditCard, "Subscription")}
-        {account.admin && line(11, ReceiptText, "Billing Admin")}
-        {line(22, Bell, "Notifications")}
-        {line(24, Users, "Support")}
-        {line(23, Settings2, "Settings")}
+        {line(dashboard,LayoutDashboard,activeRole==="Owner"?(agent?"Agent Dashboard":"Company Dashboard"):activeRole+" Dashboard")}
+        <h6>{activeRole==="Super Admin"?"Platform":activeRole}</h6>
+        {can("Receive") && button("Create Shipment",Plus,()=>open("Create shipment"))}
+        {(account.canScan || visible(1)) && button("QR Labels & Scanner",ScanLine,()=>open("Scan QR"))}
+        {links.filter(i=>i!==dashboard && (i!==28 || account.canPaper)).map(i=>line(i,icons[i],navName(i)))}
+        {visible(1) && button("Racks & Bins",Layers,()=>{route(1);expand(true)})}
+        <h6>Account</h6>
+        {line(22,Bell,"Notifications")}
+        <button onClick={()=>open("Switch role")}><UserRoundCog/>Switch role</button>
+        {!links.includes(23) && line(23,Settings2,"Settings")}
       </aside>
       {menu && <div className="shade" onClick={() => toggle(false)} />}
 
@@ -1408,13 +1375,13 @@ function Workspace({ firm, session, load, portal }) {
             <Bell />
             {ops.filter((o) => o.status === "Open").length || ""}
           </button>
-          <button className="profile" onClick={() => route(8)}>
+          <button className="profile" aria-label={"Switch role · "+activeRole} title="Switch role" onClick={() => open("Switch role")}>
             <span className="avatar">
-              {account.me.slice(0, 2).toUpperCase()}
+              {activeRole.slice(0, 2).toUpperCase()}
             </span>
             <span>
               {account.name}
-              <small>{account.me}</small>
+              <small>{activeRole}</small>
             </span>
             <ChevronDown />
           </button>
@@ -1426,7 +1393,7 @@ function Workspace({ firm, session, load, portal }) {
                 <h1>{title}</h1>
                 <small>
                   {page === 0
-                    ? "Welcome back! Here’s what’s happening with your logistics operations today."
+                    ? intro
                     : account.name + " · " + account.effective}
                 </small>
               </div>
@@ -1519,7 +1486,7 @@ function Workspace({ firm, session, load, portal }) {
                   <b>{m.email}</b>
                   {m.status}
                   {m.email === account.email ||
-                  (m.role === "Manager" && !can("Billing")) ? (
+                  (["Manager","Company Admin"].includes(m.role) && !can("Billing")) ? (
                     m.role
                   ) : (
                     <>
@@ -1550,8 +1517,7 @@ function Workspace({ firm, session, load, portal }) {
               ))}
               <h3>Role permissions</h3>
               <p>
-                Every role can search, view and export inventory and print
-                labels.
+                Drivers see assigned deliveries only. Other staff can search and export workspace shipments.
               </p>
               {Object.entries(permissions).map(([role, list]) => (
                 <div className="staff" key={role}>
@@ -1732,9 +1698,9 @@ function Workspace({ firm, session, load, portal }) {
               {invoices(account.queue, true)}
             </>
           )}
-          {[0, 1, 7, 12].includes(page) && (
-            <div className={"stats " + (isMap ? "compact" : "")}>
-              {metrics.map(([name, n, I, i, f]: any, k) => (
+          {[0, 1, 7, 12].includes(page) && (page!==7 || can("Team")) && (
+            <div className={"stats " + (roleHome?"roleStats":isMap ? "compact" : "")}>
+              {(roleHome?tiles:metrics).map(([name, n, I, i, f]: any, k) => (
                 <button
                   style={
                     {
@@ -1745,7 +1711,7 @@ function Workspace({ firm, session, load, portal }) {
                     } as any
                   }
                   key={name}
-                  onClick={() => route(i ?? 12, f)}
+                  onClick={() => visible(i??12)?route(i??12,f):route(2,i===3?"Awaiting putaway":"Ready for dispatch")}
                 >
                   <span>
                     <I />
@@ -1754,7 +1720,7 @@ function Workspace({ firm, session, load, portal }) {
                     {name}
                     <strong>{n}</strong>
                   </div>
-                  {[0, 7].includes(page) && kline(k)}
+                  {!roleHome && [0, 7].includes(page) && kline(k)}
                 </button>
               ))}
             </div>
@@ -1869,7 +1835,11 @@ function Workspace({ firm, session, load, portal }) {
               )}
             </>
           )}
-          {[0, 7].includes(page) && (
+          {roleHome && <section className="pad priorities">
+            <h3>{activeRole} shortcuts</h3>
+            <div>{links.slice(0,4).map(i=>line(i,icons[i],navName(i)))}</div>
+          </section>}
+          {[0, 7].includes(page) && !roleHome && can("Team") && (
             <div className="overview">
               <section className="pad">
                 <div className="bar">
@@ -2102,7 +2072,7 @@ function Workspace({ firm, session, load, portal }) {
                     </button>
                   </form>
                 )}
-              {["Pickup", "Delivery", "Storage", "Support"].includes(group) && (
+              {activeRole!=="Driver" && ["Pickup", "Delivery", "Storage", "Support"].includes(group) && (
                 <button onClick={portal}>Request service</button>
               )}
               {records(group).map((o) => (
@@ -2132,7 +2102,7 @@ function Workspace({ firm, session, load, portal }) {
                       Complete
                     </button>
                   )}
-                  {manager &&
+                  {(manager || (finance && group==="Rate")) &&
                     o.status === "Active" &&
                     !["Branch", "Layout"].includes(group) && (
                       <button
@@ -2786,7 +2756,24 @@ function Workspace({ firm, session, load, portal }) {
                   <small>{target.contact} · ID {target.id}</small>
                 </div>
               )}
-              {modal === "Workspace logo" && can("Billing") ? (
+              {modal==="Switch role" ? (
+                <div className="rolePicker">
+                  <strong>{account.name}</strong>
+                  <small>{assigned?.kind} · {session.email}</small>
+                  <p>{ownerAccess?"Choose a role for this tab. Changes you make affect real records. Staff assignments stay the same.":"Your business owner manages your staff role."}</p>
+                  <div className="roleGrid">
+                    {roleChoices.map(r=><button key={r} aria-pressed={activeRole===r} disabled={busy||activeRole===r}
+                      onClick={()=>switchRole(r==="Super Admin" || (r==="Owner"&&!session.admin)?"":r)}>
+                      <b>{r}</b>
+                      <small>{activeRole===r?"Current role":r==="Super Admin"?"All businesses":r==="Owner"?"Workspace and billing":r==="Driver"?"Assigned deliveries":permissions[r].join(" · ")||"View inventory"}</small>
+                    </button>)}
+                  </div>
+                  <h4>Other dashboards</h4>
+                  {session.accounts.filter(a=>a.id!==firm).map(a=><button key={a.id} onClick={()=>{sessionStorage.removeItem("workspaceRole:"+a.id);load(a.id)}}>{a.name} · {a.kind} · {a.role}</button>)}
+                  <button onClick={portal}>Customer dashboard</button>
+                  <button className="link" onClick={()=>route(8)}>Manage businesses and invitations</button>
+                </div>
+              ) : modal === "Workspace logo" && can("Billing") ? (
                 <LogoPicker {...{firm,logo,manage,err,busy}}/>
               ) : modal === "Manage account" && target && account.admin ? (
                 <div className="adminControls">
@@ -2877,7 +2864,7 @@ function Workspace({ firm, session, load, portal }) {
                       .find((c) => location(c) === v);
                     show("");
                     if (a) open("Package details",a);
-                    else if (c) locate(c);
+                    else if (c && visible(1)) locate(c);
                     else if(can("Receive") && /^[A-Z0-9_-]{1,40}$/.test(v) && !/^WH[0-9]{3}-F[0-9]{2}-A-/.test(v)){
                       open("Receive package");setScanned(v);
                     }
@@ -2974,7 +2961,7 @@ function Workspace({ firm, session, load, portal }) {
                   {account.canScan && <ScanLog key={unit.id} firm={firm} unit={unit} locked={account.locked}/>}
                   {actions(unit)}
                   {addon}
-                  {unit.spot && (
+                  {unit.spot && visible(1) && (
                     <button className="link" onClick={() => locate(unit.spot)}>
                       Locate on map
                     </button>
@@ -3351,6 +3338,7 @@ function Geo({ firm,id,gps,from,to }) {
   );
 }
 function Portal({ session, back, load }) {
+  const [panel,selectPanel]=state(0),[drawer,showDrawer]=state(false);
   const [msg, say] = state(""),
     [term, search] = state("");
   useEffect(() => {
@@ -3358,13 +3346,20 @@ function Portal({ session, back, load }) {
     return () => clearInterval(h);
   }, []);
   return (
-    <article className="portal">
+    <>
+    <aside className={drawer?"open":""}>
+      <div className="brand"><div><Box/></div><span>SWAHIVO<small>Customer portal</small></span></div>
+      {["Customer dashboard","My shipments","Service requests"].map((name,i)=><button key={name} className={panel===i?"active":""} onClick={()=>{selectPanel(i);showDrawer(false)}}>{i===0?<LayoutDashboard/>:i===1?<Package/>:<Truck/>}{name}</button>)}
+      <button onClick={()=>back(true)}><UserRoundCog/>Switch role</button>
+    </aside>
+    {drawer && <div className="shade" onClick={()=>showDrawer(false)}/>}
+    <main><article className="portal">
       <div className="title">
-        <h1>Swahivo · Customer dashboard</h1>
+        <button className="mobile" onClick={()=>showDrawer(true)}><Menu/></button><h1>{["Customer Dashboard","My shipments","Service requests"][panel]}</h1>
         <button onClick={back}>Accounts</button>
       </div>
       <p>{session.email}</p>
-      <section className="pad">
+      <section hidden={panel===2} className="pad">
         <h3>My shipments ({session.mine.length})</h3>
         <input
           placeholder="Track by package ID"
@@ -3399,7 +3394,7 @@ function Portal({ session, back, load }) {
             </details>
           ))}
       </section>
-      <section className="pad manage">
+      <section hidden={panel===1} className="pad manage">
         <h3>Service requests</h3>
         <form
           onSubmit={async (e) => {
@@ -3449,7 +3444,7 @@ function Portal({ session, back, load }) {
           </div>
         ))}
       </section>
-    </article>
+    </article></main></>
   );
 }
 function Trend({ rows, days }) {

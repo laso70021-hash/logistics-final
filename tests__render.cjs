@@ -28,7 +28,7 @@ for(const kind of ['Agent','Company']){
   for(const me of ['Owner','Manager','Viewer']){
     idx=0;values=[{...account,kind,me,admin:false,effective:'Starter',limit:10,cap:150},'','',data,0]
     const dashboard=render(react.createElement(Workspace,{session:{accounts:[],invites:[]},firm:'demo'}))
-    assert(dashboard.includes(kind+' Dashboard'))
+    assert(dashboard.includes((me==='Owner'?kind:me)+' Dashboard'))
     for(const control of ['Edit account','Upgrade','Downgrade','Delete account'])
       assert.equal(dashboard.includes(control),me==='Owner',control+' · '+me)
   }
@@ -59,3 +59,30 @@ const settings=render(react.createElement(Workspace,{session:{accounts:[],invite
 assert(!/Mapbox|SWAHIVO|Cloudflare|Leaflet|SQLite/.test(settings))
 assert(settings.includes('businessLogo')&&settings.includes('Document Center'))
 console.log('84 design combinations, document library and subscriber branding verified')
+for(const [role,admin] of [['Owner',true],['Owner',false],['Viewer',false]]){
+  idx=0;values=[{...account,me:'Viewer',admin:false},'','',data,1,'R01-B01','','Switch role']
+  const session={admin,email:'a@example.com',accounts:[{id:'main',name:'Warehouse',kind:'Company',role},{id:'second',name:'Linked business',kind:'Agent',role:'Dispatcher'}]}
+  const markup=render(react.createElement(Workspace,{session,firm:'main'}))
+  const picker=markup.split('class="rolePicker"')[1]
+  assert(picker && picker.includes('Current role') && picker.includes('Linked business') && picker.includes('Customer dashboard'))
+  assert.equal(picker.includes('Warehouse Manager'),role==='Owner')
+  assert.equal(picker.includes('Super Admin'),admin)
+}
+console.log('Role switcher renders passed')
+const {workspaces,permissions}=load("app/plans.ts")
+const sidebars=new Set()
+for(const role of Object.keys(workspaces)){
+ const admin=role==='Super Admin', me=admin?'Owner':role
+ idx=0;values=[{...account,me,admin,kind:'Company',canPaper:permissions[me].some(a=>['Team','Store','Receive','Dispatch','Finance'].includes(a))},'','',data,null]
+ const result=render(react.createElement(Workspace,{session:{accounts:[],invites:[],admin},firm:'main'}))
+ const aside=result.split('</aside>')[0]
+ assert(result.includes('<h1>'+(role==='Owner'?'Company':role)+' Dashboard</h1>'),role)
+ assert.equal(aside.includes('Billing Admin'),admin,role)
+ assert.equal(aside.includes('Users &amp; Permissions'),permissions[me].includes('Team'),role)
+ assert.equal(aside.includes('Invoices &amp; Payments'),!admin && (permissions[me].includes('Team')||me==='Accountant'),role)
+ assert.equal(aside.includes('Subscription'),me==='Owner',role)
+ if(['Viewer','Driver','Accountant'].includes(me))assert(!result.includes('Create Shipment'))
+ sidebars.add(aside)
+}
+assert.equal(sidebars.size,13)
+console.log('13 workspace dashboards and navigation verified')

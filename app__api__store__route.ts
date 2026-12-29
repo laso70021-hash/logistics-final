@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { validLayout, plans, permissions, papers, designs, totals } from "../../plans";
+import { validLayout, plans, permissions, papers, designs, totals, hasPage } from "../../plans";
 const reply = (data, status = 200) =>
   Response.json(data, {
     status,
@@ -61,11 +61,16 @@ async function handle(req: Request) {
     !(await one("SELECT id FROM firms WHERE id='main'"))
   )
     await make("main", "Swahivo").run();
-  const admin = !!(await one(
+  const selectedRole = req.headers.get("X-Workspace-Role");
+  const admin = !selectedRole && !!(await one(
     "SELECT id FROM firms WHERE id='main' AND owner=?",
     uid,
   ));
   const firm = write ? body.firm : new URL(req.url).searchParams.get("firm");
+  if (selectedRole) {
+    if(!firm || !Object.hasOwn(permissions,selectedRole) ||
+       !(await one("SELECT id FROM firms WHERE id=? AND owner=? AND state='Active'",firm,uid)))return deny();
+  }
   const elevated = ["AdminEditAccount", "AdminDeleteAccount", "AdminSubscribe", "AdminRequest"].includes(requested);
   if (elevated && (!admin || !firm || firm === "main" || !Number.isSafeInteger(body.revision)))
     return deny();
@@ -156,10 +161,11 @@ async function handle(req: Request) {
     const shipment=firm==="main"?await one("SELECT detail FROM parcels WHERE id=?",id):await one("SELECT detail FROM stock WHERE firm=? AND id=?",firm,id);
     if(!shipment)return deny();
     const d=JSON.parse(shipment.detail);
+    if(selectedRole && d.client!==email && (!hasPage(selectedRole,27) || (selectedRole==="Driver" && d.driver!==email)))return deny();
     if(workspace.owner!==uid && d.client!==email){
       const seats=await one("SELECT f.plan,q.seats FROM firms f LEFT JOIN quotes q ON f.id=q.firm WHERE f.id=?",firm);
       const member=await one("SELECT role FROM (SELECT role,uid FROM staff WHERE firm=? ORDER BY rowid LIMIT ?) WHERE uid=?",firm,(seats.plan==="Enterprise"?seats.seats:plans[seats.plan].seats)-1,uid);
-      if(!member || (member.role==="Driver" && d.driver!==email))return deny();
+      if(!member || !hasPage(member.role,27) || (member.role==="Driver" && d.driver!==email))return deny();
     }
     const locate=async v=>{
       if(!v)return null;
@@ -290,11 +296,12 @@ async function handle(req: Request) {
   if (!f || (f.state === "Suspended" && !elevated)) return deny();
   if (elevated && body.revision !== f.revision)
     return fail("Account changed. Reopen the account to review its current details.");
-  const owner = f.owner === uid,
-    me = owner || elevated
+  const ownsWorkspace = f.owner === uid,
+    owner = ownsWorkspace && (!selectedRole || selectedRole==="Owner"),
+    me = selectedRole || (owner || elevated
       ? "Owner"
       : (await one("SELECT role FROM staff WHERE firm=? AND uid=?", firm, uid))
-          ?.role;
+          ?.role);
   if (!me) return deny();
   const quote = await one("SELECT * FROM quotes WHERE firm=?", firm);
   const terms = (name) => (name === "Enterprise" ? quote : plans[name]);
@@ -308,7 +315,7 @@ async function handle(req: Request) {
     "SELECT email,role,uid FROM staff WHERE firm=? ORDER BY rowid",
     firm,
   );
-  if (!owner && !elevated && !members.slice(0, limit - 1).some((a) => a.uid === uid))
+  if (!ownsWorkspace && !elevated && !members.slice(0, limit - 1).some((a) => a.uid === uid))
     return fail(
       "Staff access is paused. Ask your business owner to renew.",
       403,
@@ -464,7 +471,9 @@ async function handle(req: Request) {
     "SELECT * FROM operations WHERE firm=? ORDER BY created DESC",
     firm,
   );
-  const allowed = (kind) =>
+  const modulePage={Rate:25,Count:21,Support:24,Pickup:13,Delivery:14,Storage:15,Branch:19,Layout:20,Vehicle:16,Route:17,Maintenance:26,Notice:22};
+  const allowed = (kind) => hasPage(me,modulePage[kind]) && mayManage(kind);
+  const mayManage = (kind) =>
     kind === "Rate"
       ? finance
       : kind === "Count"
@@ -684,7 +693,7 @@ async function handle(req: Request) {
       label = "Assigned to " + d.vehicle;
     }
     if (action === "Link") {
-      if (!lead || !/^\S+@\S+\.\S+$/.test(body.client)) return deny();
+      if (!lead || !hasPage(me,5) || !/^\S+@\S+\.\S+$/.test(body.client)) return deny();
       d.client = clean(body.client).toLowerCase();
       label = "Customer access updated";
     }
@@ -744,6 +753,7 @@ async function handle(req: Request) {
       const d={...p.d};
       if(!finance){delete d.paid;delete d.charge;}
       if(!lead)delete d.client;
+      if(!hasPage(me,27)){delete d.gps;delete d.driver;}
       return {...p,history:publicHistory(p.history),d,detail:JSON.stringify(d)};
     });
     const directory = admin
@@ -752,9 +762,9 @@ async function handle(req: Request) {
         )
       : [];
     return reply({
-      binCards: me === "Driver" ? [] : await all(
+      binCards: !hasPage(me,1) ? [] : await all(
         "SELECT bin,label,storage,notes,revision FROM bin_cards WHERE firm=?", firm),
-      layouts: (
+      layouts: !hasPage(me,1) ? [] : (
         await all(
           "SELECT floor,revision,positions FROM rack_positions WHERE firm=?",
           firm,
@@ -768,7 +778,7 @@ async function handle(req: Request) {
       ops: opts.filter((o) =>
         me !== "Driver"
           ? allowed(o.kind) ||
-            ["Branch", "Layout", "Notice", "Vehicle", "Route"].includes(o.kind)
+            (hasPage(me,1) && ["Branch","Layout"].includes(o.kind)) || (["Notice","Vehicle","Route"].includes(o.kind) && hasPage(me,modulePage[o.kind]))
           : o.kind === "Notice",
       ).map(o=>({...o,actor:staffName(o.actor)})),
       used,
