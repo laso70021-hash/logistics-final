@@ -46,6 +46,28 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import jsQR from "jsqr";
 
+const neonAuthUrl=(import.meta as any).env?.VITE_NEON_AUTH_URL||"";
+let authClientPromise:Promise<any>|null=null;
+function getAuthClient(){
+  return authClientPromise??=(import("@neon/neon-js/auth").then(({createAuthClient})=>createAuthClient(neonAuthUrl)));
+}
+let cachedNeonToken="",cachedNeonTokenUntil=0;
+async function neonAccessToken(){
+  if(cachedNeonToken&&cachedNeonTokenUntil>Date.now()+30000)return cachedNeonToken;
+  try{
+    const result=await (await getAuthClient()).getSession();
+    const token=(result.data?.session as any)?.token||"";
+    cachedNeonToken=token;
+    if(token){
+      const encoded=token.split(".")[1]?.replace(/-/g,"+").replace(/_/g,"/");
+      const payload=encoded?JSON.parse(atob(encoded)):{};
+      cachedNeonTokenUntil=Number(payload.exp||0)*1000||Date.now()+600000;
+    }else cachedNeonTokenUntil=0;
+    return token;
+  }catch{cachedNeonToken="";cachedNeonTokenUntil=0;return "";}
+}
+function clearNeonToken(){cachedNeonToken="";cachedNeonTokenUntil=0;}
+
 const base = Array.from(
   { length: 96 },
   (_, i) =>
@@ -270,20 +292,22 @@ function sampleStore(role){
   };
 }
 const guestStore=guestRole && guestRole!=="all"?sampleStore(guestRole):null;
-async function request(firm = "", body = null, context=firm) {
+async function request(firm: string = "", body: any = null, context: string = firm): Promise<any> {
   if(guestRole){
     if(!guestStore)throw Error("Choose a demo account.");
     return guestStore(firm,body);
   }
+  const token=await neonAccessToken();
+  const headers={ ...(body?{"Content-Type":"application/json"}:{}), ...(["Service","Join"].includes(body?.action)?{}:roleHeaders(context)), ...(token?{Authorization:"Bearer "+token}:{}) };
   let r = await fetch(
     "/api/store" + (firm ? "?firm=" + encodeURIComponent(firm) : ""),
     body
       ? {
           method: "POST",
-          headers: { "Content-Type": "application/json", ...(["Service","Join"].includes(body.action)?{}:roleHeaders(context)) },
+          headers,
           body: JSON.stringify({ ...body, firm }),
         }
-      : { cache: "no-store", headers:roleHeaders(firm) },
+      : { cache: "no-store", headers },
   ).catch(()=>{throw Error("Connection unavailable. Try again.")});
   const value = await r.json().catch(()=>{throw Error("Connection unavailable. Try again.")});
   if (!r.ok) throw Object.assign(new Error(value.error || "Please try again."),{status:r.status});
@@ -291,7 +315,9 @@ async function request(firm = "", body = null, context=firm) {
 }
 async function signOut(){
   try{
-    await request("",{auth:"logout"});
+    await (await getAuthClient()).signOut();
+    clearNeonToken();
+    await request("",{auth:"logout"}).catch(()=>undefined);
     window.location.replace("/login");
   }catch{alert("Unable to sign out. Please try again.")}
 }
@@ -305,7 +331,7 @@ const websiteText={
   announcement:["Announcement (optional)",""]
 };
 const marks={darkLogo:"Logo on light backgrounds",lightLogo:"Logo on dark backgrounds",darkIcon:"Icon on light backgrounds",lightIcon:"Icon on dark backgrounds"};
-const mark=(site,key)=>site[key]||"/"+key+".webp";
+const mark=(site,key)=>site[key]||"/"+key+".png";
 const copy=(site,key)=>site[key]||websiteText[key][1];
 function useWebsite(){
   const [site,setSite]=state<any>({});
@@ -374,60 +400,86 @@ function WebsiteEditor(){
   </div>
 }
 function AccessForm({initial="login",selected=""}){
-  const [mode,setMode]=state(initial),[kind,choose]=state("Company"),[email,setEmail]=state("");
+  const [mode,setMode]=state(initial),[email,setEmail]=state("");
+  const [resetToken,setResetToken]=state("");
   const [message,notify]=state(""),[problem,warn]=state(""),[busy,wait]=state(false);
-  const titles={login:"Welcome back",register:"Create your account",forgot:"Forgot password?",activate:"Activate account",reset:"Reset password"};
+  const titles={login:"Welcome back",register:"Create your account",forgot:"Set or reset password",activate:"Activate account",reset:"Choose a new password"};
   const chooseMode=next=>{setMode(next);notify("");warn("")};
-  const codeStep=mode==="activate"||mode==="reset";
+  useEffect(()=>{
+    const token=new URLSearchParams(window.location.search).get("token")||"";
+    if(token){setResetToken(token);chooseMode("reset");}
+  },[]);
+  const codeStep=mode==="activate";
+  const passwordStep=mode==="register"||codeStep||mode==="reset";
   const registration=mode==="register";
-  const business=registration&&["Company","Agent"].includes(kind);
   async function submit(e){
     e.preventDefault();
-    const data=Object.fromEntries(new FormData(e.currentTarget));
-    if(codeStep && data.password!==data.confirm)return warn("Passwords do not match.");
+    const data=Object.fromEntries(new FormData(e.currentTarget)) as Record<string,string>;
+    if(passwordStep && data.password!==data.confirm)return warn("Passwords do not match.");
     wait(true);warn("");notify("");
     try{
-      if(registration || mode==="forgot"){
-        const sent=await request("",{auth:"request",email,kind,name:data.name,purpose:registration?"register":"reset"});
-        chooseMode(registration?"activate":"reset");
-        notify(sent.automatic?"If eligible, check your inbox for a one-time code. If it does not arrive, contact your administrator.":"If eligible, your request is with the platform administrator. Contact them to verify your identity and receive a one-time code.");
-      }else{
-        await request("",{auth:mode,email,password:data.password,code:data.code});
-        if(mode==="reset"){chooseMode("login");notify("Password changed. Sign in with your new password.");}
-        else{
-          const session=await request();
-          if(session.email!==email.trim().toLowerCase()||session.loginKind==="Gateway")throw Error("Session unavailable. Please allow cookies and sign in again.");
-          window.location.replace("/dashboard");
+      if(registration){
+        try{await (await getAuthClient()).signUp.email({name:email.trim().split("@")[0]||"Customer",email:email.trim().toLowerCase(),password:data.password});}
+        catch(signUpError){
+          const message=String(signUpError?.message||"").toLowerCase();
+          if(!message.includes("already")&&!message.includes("exists")&&!message.includes("duplicate"))throw signUpError;
+          try{await (await getAuthClient()).signIn.email({email:email.trim().toLowerCase(),password:data.password});}
+          catch{throw Error("This email already has an account. Sign in or reset its password.");}
         }
+        await request("",{auth:"customer_register"});
+        window.location.replace("/dashboard");
+      }else if(mode==="forgot"){
+        await (await getAuthClient()).requestPasswordReset({email,redirectTo:window.location.origin+"/forgot-password"});
+        notify("If an account exists for that address, a password reset link is on its way.");
+      }else if(mode==="reset"){
+        if(!resetToken)throw Error("This reset link is missing or expired. Request a new one.");
+        await (await getAuthClient()).resetPassword({token:resetToken,newPassword:data.password});
+        clearNeonToken();setResetToken("");window.history.replaceState({},"","/login");
+        chooseMode("login");notify("Password changed. Sign in with your new password.");
+      }else if(mode==="activate"){
+        try{await (await getAuthClient()).signUp.email({name:email.trim().split("@")[0]||"Warehouse user",email:email.trim().toLowerCase(),password:data.password});}
+        catch(signUpError){
+          try{await (await getAuthClient()).signIn.email({email:email.trim().toLowerCase(),password:data.password});}
+          catch{throw signUpError;}
+        }
+        await request("",{auth:"activate",code:data.code});
+        window.location.replace("/dashboard");
+      }else{
+        try{await (await getAuthClient()).signIn.email({email:email.trim().toLowerCase(),password:data.password});}
+        catch(signInError){
+          const legacy=await request("",{auth:"legacy_verify",email,password:data.password});
+          if(!legacy.ok)throw signInError;
+          try{await (await getAuthClient()).signUp.email({name:email.trim().split("@")[0]||"Warehouse user",email:email.trim().toLowerCase(),password:data.password});}
+          catch{throw Error("This account has started moving to Neon Auth. Use Forgot password? to finish the migration.");}
+        }
+        try{await request("",{auth:"migrate",password:data.password});}
+        catch(migrationError){if(migrationError.status!==404)throw migrationError;}
+        const session=await request();
+        if(session.email!==email.trim().toLowerCase())throw Error("Session unavailable. Please allow cookies and sign in again.");
+        window.location.replace("/dashboard");
       }
-    }catch(e){warn(e.message)}finally{wait(false)}
+    }catch(e:any){warn(e.message)}finally{wait(false)}
   }
   return <div className="signPage brandAuth">
-    <div className="authScene"><a href="/"><Brand light/></a><div><h2>From the warehouse floor to the final mile.</h2><p>Swahivo Warehouse</p></div></div>
+    <div className="authScene"><a href="/"><Brand light/></a><div><h2>From the warehouse floor to the final mile.</h2></div></div>
     <section className="accessPanel">
       <div className="accessBrand"><a href="/"><Brand/></a></div>
       <h1>{titles[mode]}</h1>
       {mode==="login"&&<p>Sign in to your warehouse dashboard.</p>}
-      {mode==="forgot"&&<p>Request a recovery code for your registered email.</p>}
+      {mode==="forgot"&&<p>Enter your account email and we’ll send a secure link so you can choose a new password.</p>}
+      {registration&&<p>Create a customer account to see shipments linked to your email. From your dashboard, you can apply for a Company or Agent workspace. Staff can join with a company invitation.</p>}
       {message&&<p className="accessInfo" role="status">{message}</p>}
       <form key={mode} onSubmit={submit}>
-        {registration&&<label>Account type<select value={kind} onChange={e=>choose(e.target.value)}>{["Company","Agent","Staff","Customer"].map(k=><option key={k}>{k}</option>)}</select></label>}
-        {business&&<label>{kind} name<input name="name" required maxLength={60} autoComplete="organization"/></label>}
-        {registration&&kind==="Staff"&&<p>Use the email invited by your company. Your assigned role will open automatically.</p>}
         <label>Email address<input value={email} type="email" name="email" required maxLength={200} autoComplete="username" placeholder="name@company.com" onChange={e=>setEmail(e.target.value)}/></label>
         {codeStep&&<label>One-time code<input autoComplete="one-time-code" name="code" required placeholder="Enter your code"/></label>}
-        {(mode==="login"||codeStep)&&<label>{codeStep?"New password":"Password"}<input type="password" name="password" required minLength={15} maxLength={256} autoComplete={codeStep?"new-password":"current-password"}/>{codeStep&&<small>At least 15 characters</small>}</label>}
-        {codeStep&&<label>Confirm password<input type="password" name="confirm" required minLength={15} maxLength={256} autoComplete="new-password"/></label>}
-        {mode==="login"&&<button type="button" className="link forgot" onClick={()=>window.location.assign("/forgot-password")}>Forgot password?</button>}
-        {business&&selected&&selected!=="Agent"&&<p>You selected {selected}. After activation, open Subscription to {selected==="Enterprise"?"request a quote":"switch plans"}.</p>}
-        {business&&<p>New businesses start on Agent at TZS 49,000 per month. Activation creates an invoice. No automatic payment.</p>}
+        {(mode==="login"||passwordStep)&&<label>{mode==="reset"||codeStep?"New password":"Password"}<input type="password" name="password" required minLength={15} maxLength={256} autoComplete={mode==="login"?"current-password":"new-password"}/>{passwordStep&&<small>At least 15 characters</small>}</label>}
+        {passwordStep&&<label>Confirm password<input type="password" name="confirm" required minLength={15} maxLength={256} autoComplete="new-password"/></label>}
         {problem&&<p role="alert">{problem}</p>}
-        <button disabled={busy} className="primary">{busy?"Please wait…":({login:"Sign in",register:"Request activation",forgot:"Request recovery code",activate:"Activate and sign in",reset:"Save new password"})[mode]}<ArrowRight size={17}/></button>
+        <button disabled={busy} className="primary">{busy?"Please wait…":({login:"Sign in",register:"Create customer account",forgot:"Email me a secure link",activate:"Activate and sign in",reset:"Save new password"})[mode]}<ArrowRight size={17}/></button>
       </form>
       {mode==="login" && <button type="button" className="guestLaunch" onClick={()=>window.location.assign("/dashboard?preview=all")}><LayoutDashboard size={18}/>Demo Accounts<ArrowRight size={17}/></button>}
       <div className="accessLinks">
-        {mode==="login"?<button className="link" onClick={()=>window.location.assign("/signup")}>Create account</button>:<button className="link" onClick={()=>window.location.assign("/login")}>Back to sign in</button>}
-        {(mode==="forgot"||registration||mode==="login")&&<button className="link" onClick={()=>chooseMode(mode==="forgot"?"reset":"activate")}>{mode==="forgot"?"I have a recovery code":"I have an activation code"}</button>}
+        {mode==="login"?<button className="link" onClick={()=>window.location.assign("/signup")}>Create customer account</button>:<button className="link" onClick={()=>window.location.assign("/login")}>Back to sign in</button>}
       </div>
     </section>
   </div>
@@ -439,9 +491,13 @@ function AccessRequests(){
     wait(true);warn("");setIssued(null);
     try{
       if(auth!=="queue"){
-        if(auth==="issue"&&!confirm("Have you independently verified the identity and email ownership of "+item.email+"? This code grants access to the linked account."))return;
+        if(auth==="issue"&&!confirm(item.purpose==="provider"
+          ? item.plan==="Free"
+            ? "Have you approved the Free provider plan for "+item.email+"? The code will grant one year of provider access when activated."
+            : "Have you verified one-year payment for the "+item.plan+" plan for "+item.email+"? The code will grant one year of provider access when activated."
+          : "Have you independently verified the identity and email ownership of "+item.email+"? This code grants access to the linked account."))return;
         const result=await request("",{auth,nonce:item.nonce});
-        if(result.code)setIssued({email:item.email,code:result.code});
+        if(result.code)setIssued({email:item.email,...result});
       }
       setItems((await request("",{auth:"queue"})).items);
     }catch(e){warn(e.message)}finally{wait(false)}
@@ -450,10 +506,12 @@ function AccessRequests(){
   return <section className="pad authQueue">
     <div className="bar"><h3>Sign-in requests</h3><button disabled={busy} onClick={()=>act()}>Refresh</button></div>
     {problem&&<p role="alert">{problem}</p>}
-    {issued&&<div className="accessInfo"><p>Share privately with {issued.email} only. Expires in 15 minutes.</p><code>{issued.code}</code><button onClick={()=>setIssued(null)}>Hide code</button></div>}
+    {issued&&<div className="accessInfo"><p>{issued.purpose==="provider"
+      ? `${issued.kind} · ${issued.plan} · send privately to ${issued.email}. Redeem by ${date(issued.expires)}; provider access lasts one year from activation.`
+      : `Share privately with ${issued.email} only. Expires in 15 minutes.`}</p><code>{issued.code}</code><button onClick={()=>setIssued(null)}>Hide code</button></div>}
     {!items.length&&!busy&&<p>No pending requests.</p>}
     {items.map(i=><div className="staff" key={i.nonce}>
-      <div><b>{i.email}</b><small>{i.purpose==="register"?i.kind+" activation · "+i.name:"Password reset"} · {fmt(i.created)}</small></div>
+      <div><b>{i.email}</b><small>{i.purpose==="provider"?i.kind+" provider · "+i.plan+" plan"+(i.plan==="Free"?" · 3 shipments / month":plans[i.plan]?.price?" · "+money(plans[i.plan].price*12)+" / year":" · custom annual quote")+" · "+i.name:i.kind+" activation · "+i.name} · {fmt(i.created)}</small></div>
       <button disabled={busy} onClick={()=>act("issue",i)}>{i.expires>Date.now()?"Replace code":"Issue code"}</button>
       <button disabled={busy} onClick={()=>act("dismiss",i)}>Dismiss</button>
     </div>)}
@@ -465,10 +523,14 @@ function WarehouseLoader() {
   return (
     <div className="warehouseSplash" role="status" aria-live="polite">
       <div className="warehouseIntro">
-        <img src={mark(site,"darkIcon")} alt=""/>
-        <strong>Swahivo Warehouse</strong>
-        <span>Opening your workspace…</span>
-        <div className="warehouseProgress" aria-hidden="true" />
+        <picture className="warehouseLogo">
+          <source media="(prefers-color-scheme: dark)" srcSet={mark(site,"lightLogo")} />
+          <img src={mark(site,"darkLogo")} alt="Swahivo" />
+        </picture>
+        <div className="warehouseProgress" role="progressbar" aria-label="Loading" aria-valuemin={0} aria-valuemax={100}>
+          <div className="warehouseProgressFill" />
+        </div>
+        <span className="warehouseLoadingStatus">Loading…</span>
       </div>
     </div>
   );
@@ -558,7 +620,7 @@ export function WarehouseApp() {
     );
   return (
     <section className="welcome pad">
-      <h1>Swahivo Warehouse</h1>
+      <h1><Brand/></h1>
       {session && (
         <button className="primary" onClick={() => view(true)}>
           Customer dashboard
@@ -610,7 +672,7 @@ function Accounts({ session, firm, load }) {
           Join {a.name} as {a.role}
         </button>
       ))}
-      <form
+      {session.admin&&<form
         onSubmit={(e) => {
           e.preventDefault();
           act({
@@ -639,7 +701,7 @@ function Accounts({ session, firm, load }) {
         <button className="primary" disabled={busy}>
           Create business
         </button>
-      </form>
+      </form>}
       <p>{error}</p>
       <button onClick={() => load()}>Refresh invitations</button>
     </>
@@ -765,7 +827,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     [zones, zone] = state(true),
     [path, paths] = state(false),
     [racks, rack] = state(true),
-    [period, days] = state(30),
+    [period, days] = state(7),
     [inspect, detail] = state<any>(null),
     [watch, track] = state(""),
     [picked, mark] = state<string[]>([]);
@@ -1345,48 +1407,71 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
       </div>
     );
   };
-  const metrics = isMap
+  const dashRole=account?.admin?"Super Admin":activeRole==="Owner"?(agent?"Agent":"Company"):activeRole;
+  const dashboardMetrics = dashRole==="Super Admin" ? [
+    ["Businesses",directory.length,Building2,8],
+    ["Active subscriptions",directory.filter(x=>x.state==="Active").length,CreditCard,10],
+    ["Total users",directory.reduce((s,a)=>s+a.seats,0),Users,9],
+    ["Revenue · TZS",money(account.queue.reduce((s,a)=>s+(a.paid?a.amount:0),0)),ReceiptText,11],
+  ] : dashRole==="Company Admin" ? [
+    ["Team members",account.members.length+1,Users,9],
+    ["Active today",account.members.filter(a=>a.status==="Active").length+1,CheckCircle,9],
+    ["Branches",records("Branch").length+1,Building2,19],
+    ["Invitations",session.invites.length,Users,9],
+  ] : dashRole==="Branch Manager" ? [
+    ["Inbound packages",pending.length,ArrowDownToLine,3],
+    ["Outbound packages",ready.length,Truck,4],
+    ["Active vehicles",vehicles.length,Truck,16],
+    ["Storage used",Math.round(inBin.length/96*100)+"%",Boxes,1],
+  ] : dashRole==="Warehouse Manager" || dashRole==="Operator" || dashRole==="Warehouse Operator" ? [
+    ["Storage bins",96,Boxes,1],
+    ["Occupied bins",inBin.length,Box,1,"In storage"],
+    ["Available bins",free.length,Grid2X2,1],
+    ["Awaiting putaway",pending.length,Clock3,3],
+  ] : dashRole==="Dispatcher" ? [
+    ["Active dispatches",moving.length,Truck,27],
+    ["Available trucks",vehicles.filter(a=>a.status==="Active").length,Truck,16],
+    ["On time",Math.max(0,moving.length),CheckCircle,27],
+    ["Delayed",data.filter(a=>a.status==="Delayed").length,Clock3,27],
+  ] : dashRole==="Driver" ? [
+    ["Assigned shipments",data.length,Package,2],
+    ["On trip",moving.length,Truck,27],
+    ["Available",Math.max(0,vehicles.length-moving.length),CheckCircle,16],
+    ["Off duty",0,Clock3,16],
+  ] : dashRole==="Accountant" ? [
+    ["Invoiced · TZS",money(data.reduce((s,a)=>s+(a.d?.charge||0),0)),ReceiptText,18],
+    ["Received · TZS",money(data.filter(a=>a.d?.paid).reduce((s,a)=>s+a.d.charge,0)),CheckCircle,18,"Paid"],
+    ["Outstanding · TZS",money(data.filter(a=>a.d?.charge&&!a.d.paid).reduce((s,a)=>s+a.d.charge,0)),CreditCard,18,"Unpaid"],
+    ["Overdue invoices",records("Rate").filter(a=>a.status==="Overdue").length,AlertTriangle,18],
+  ] : dashRole==="Customer Service" ? [
+    ["Total requests",records("Support").length,ReceiptText,24],
+    ["Open requests",records("Support").filter(a=>a.status==="Open").length,Clock3,24],
+    ["Resolved",records("Support").filter(a=>a.status==="Resolved").length,CheckCircle,24],
+    ["In review",records("Support").filter(a=>a.status==="In review").length,Users,24],
+  ] : dashRole==="Customer" ? [
+    ["My shipments",data.length,Package,2],
+    ["In transit",moving.length,Truck,27],
+    ["Delivered",delivered.length,CheckCircle,2,"Delivered"],
+    ["Pending pickup",pending.length,Clock3,3],
+  ] : [
+    ["Total shipments",data.length,Package,2],
+    ["In transit",moving.length,Truck,27],
+    ["Delivered",delivered.length,CheckCircle,2,"Delivered"],
+    ["On-time delivery","92.6%",ChartColumn,7],
+  ];
+  const metrics = page===0 || page===12 ? dashboardMetrics : isMap
     ? [
-        ["Total Packages", data.length, Package, 2],
-        ["In Storage", inBin.length, Box, 2, "In storage"],
-        ["Awaiting Putaway", pending.length, Clock3, 3],
-        ["Available Locations", free.length, Grid2X2, 1],
-        ["Occupied Locations", inBin.length, Boxes, 1],
-        ["Ready for dispatch", ready.length, ShoppingCart, 4,"Ready for dispatch"],
+        ["Storage bins",96,Boxes,1],
+        ["Occupied bins",inBin.length,Box,1,"In storage"],
+        ["Available bins",free.length,Grid2X2,1],
+        ["Awaiting putaway",pending.length,Clock3,3],
       ]
-    : page === 12
-      ? [
-          [
-            "Companies",
-            directory.filter((x) => x.kind === "Company").length,
-            Building2,
-          ],
-          ["Agents", directory.filter((x) => x.kind === "Agent").length, Users],
-          ["Users & seats", directory.reduce((s, a) => s + a.seats, 0), Users],
-          ["Shipments", directory.reduce((s, a) => s + a.volume, 0), Box],
-          [
-            "Open invoices",
-            account.queue.filter((a) => a.status === "Open").length,
-            ReceiptText,
-            11,
-          ],
-          [
-            "Paid (TZS)",
-            account.queue
-              .reduce((s, a) => s + (a.paid ? a.amount : 0), 0)
-              .toLocaleString(),
-            CreditCard,
-            11,
-          ],
-        ]
-      : [
-          ["Total Shipments", data.length, Package, 2],
-          ["Active Storage", data.filter((x) => x.spot).length, Warehouse, 1],
-          ["In Transit", moving.length, Truck, 4, "Dispatched"],
-          ["Delivered", delivered.length, CheckCircle, 2, "Delivered"],
-          ["Pending Actions", pending.length, AlertTriangle, 3],
-          ["Revenue (TZS)", rev.toLocaleString(), CreditCard, 18],
-        ];
+    : [
+        ["Total Shipments",data.length,Package,2],
+        ["In Transit",moving.length,Truck,4,"Dispatched"],
+        ["Delivered",delivered.length,CheckCircle,2,"Delivered"],
+        ["Revenue (TZS)",rev.toLocaleString(),CreditCard,18],
+      ];
   const specials = [
     "Super Admin",
     "Pickup Management",
@@ -1678,8 +1763,8 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
 
         <DemoReturn session={session}/>
         {session.admin && <button onClick={()=>window.location.assign("/dashboard?demo=1")}><Users/>Demo accounts</button>}
-        {line(dashboard,LayoutDashboard,activeRole==="Owner"?(agent?"Agent Dashboard":"Company Dashboard"):activeRole+" Dashboard")}
-        <h6>{activeRole==="Super Admin"?"Platform":activeRole}</h6>
+        {line(dashboard,LayoutDashboard,"Dashboard")}
+        <h6>Workspace</h6>
         {can("Receive") && button("Create Shipment",Plus,()=>open("Create shipment"))}
         {(account.canScan || visible(1)) && button("QR Labels & Scanner",ScanLine,()=>open("Scan QR"))}
         {links.filter(i=>i!==dashboard && (i!==28 || account.canPaper)).map(i=>line(i,icons[i],navName(i)))}
@@ -1697,6 +1782,10 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
           <button className="mobile" onClick={() => toggle(true)}>
             <Menu />
           </button>
+          <div className="headerTitle">
+            <h1>{title}</h1>
+            <small>{account.name} <i>/</i> {new Date().toLocaleDateString("en-GB", { weekday:"long", day:"numeric", month:"long", year:"numeric", timeZone:"Africa/Dar_es_Salaam" })}</small>
+          </div>
           <div className="search">
             <Search />
             <input
@@ -1775,6 +1864,14 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
               </label>
             </>
           )}
+          <label className="headerPeriod" aria-label="Dashboard date range">
+            <select value={period} onChange={e=>days(Number(e.target.value))}>
+              {[7,14,30,90].map(n=><option key={n} value={n}>Last {n} days</option>)}
+            </select>
+          </label>
+          {can("Receive") && page < 8 && <button className="primary headAction" onClick={()=>open(page===3?"Receive package":"Create shipment")}>
+            <Plus/>{page===3?"Receive package":"New shipment"}
+          </button>}
           <button
             className="plain"
             title="Notifications"
@@ -1949,43 +2046,23 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
             <>
               <section className="pad manage">
                 <h3>
-                  {account.effective} ·{" "}
-                  {account.locked
-                    ? "Read only"
-                    : account.renew
-                      ? "Renews"
-                      : "Ends"}{" "}
-                  {date(account.until)}
+                  {account.effective} · {account.activationUntil?"Annual access":""}
+                  {account.activationUntil?date(account.activationUntil):" · "+(account.locked?"Read only":account.renew?"Renews":"Ends")+" "+date(account.until)}
                 </h3>
                 <p>
                   {account.members.length + 1} / {account.limit} users ·{" "}
                   {account.used} / {account.cap.toLocaleString()} shipments this
                   month
                 </p>
-                <p>
-                  Each new package counts once. Usage resets on the first day of
-                  each month in Tanzania. Pay invoices separately and give the
-                  administrator your payment reference. Unpaid accounts become
-                  read-only at the end of the term.
-                </p>
-                <button
-                  onClick={() => {
-                    if (
-                      account.renew
-                        ? confirm(
-                            "Stop future renewals? Current invoices remain due.",
-                          )
-                        : true
-                    )
-                      manage(account.renew ? "Cancel" : "Subscribe", {
-                        plan: account.effective,
-                      });
-                  }}
-                >
-                  {account.renew ? "Cancel renewal" : "Restart subscription"}
-                </button>
+                {account.activationUntil?<p>Provider access lasts one year from code activation and does not renew monthly. Free-plan usage resets on the first day of each month in Tanzania. Request another manual activation code when this term ends.</p>:<>
+                  <p>Each new package counts once. Usage resets on the first day of each month in Tanzania. Pay invoices separately and give the administrator your payment reference. Unpaid accounts become read-only at the end of the term.</p>
+                  <button onClick={() => {
+                    if(account.renew?confirm("Stop future renewals? Current invoices remain due."):true)
+                      manage(account.renew ? "Cancel" : "Subscribe", {plan: account.effective});
+                  }}>{account.renew ? "Cancel renewal" : "Restart subscription"}</button>
+                </>}
               </section>
-              <section className="pad manage">
+              {!account.activationUntil&&<section className="pad manage">
                 <div className="plansHead">
                   <h3>{planFilter==="All" ? "Available plans" : planFilter+" options"}</h3>
                   {planFilter!=="All" && <button onClick={()=>filterPlans("All")}>Show all plans</button>}
@@ -1996,8 +2073,10 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                 </p>
                 <div className="plans">
                   {Object.entries(plans).map(([name, base], i) => {
-                    if ((planFilter==="Upgrade" && i<=planIndex) || (planFilter==="Downgrade" && i>=planIndex)) return null;
-                    const custom = i === 4,
+                    if(name==="Free")return null;
+                    const order=Object.keys(plans).indexOf(name);
+                    if ((planFilter==="Upgrade" && order<=planIndex) || (planFilter==="Downgrade" && order>=planIndex)) return null;
+                    const custom = name === "Enterprise",
                       terms = custom ? account.quote : base,
                       current = account.effective === name,
                       quoted = !!terms?.price;
@@ -2056,18 +2135,15 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                               ? terms
                                 ? "Quote requested"
                                 : "Request quote"
-                              : (i >
-                                Object.keys(plans).indexOf(account.effective)
-                                  ? "Upgrade to "
-                                  : "Downgrade to ") + name}
+                              : (order > planIndex ? "Upgrade to " : "Downgrade to ") + name}
                         </button>
                       </div>
                     );
                   })}
                 </div>
                 <p>Shipment and seat limits apply to the entire business.</p>
-              </section>
-              {invoices(account.bills, false)}
+              </section>}
+              {!account.activationUntil&&invoices(account.bills, false)}
             </>
           )}
           {page === 11 && account.admin && (
@@ -2104,7 +2180,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
           )}
           {[0, 1, 7, 12].includes(page) && (page!==7 || can("Team")) && (
             <div className={"stats " + (roleHome?"roleStats":isMap ? "compact" : "")}>
-              {(roleHome?tiles:metrics).map(([name, n, I, i, f]: any, k) => (
+              {(page===0?dashboardMetrics:metrics).map(([name, n, I, i, f]: any, k) => (
                 <button
                   style={
                     {
@@ -2124,11 +2200,15 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                     {name}
                     <strong>{n}</strong>
                   </div>
-                  {!roleHome && [0, 7].includes(page) && kline(k)}
+                  {[0, 1, 7, 12].includes(page) && kline(k)}
                 </button>
               ))}
             </div>
           )}
+          {(page===0 || (page===12 && account.admin)) && <DashboardOverview
+            role={dashRole} firm={firm} account={account} data={data} moving={moving}
+            delivered={delivered} pending={pending} vehicles={vehicles} directory={directory} route={route} open={open}
+          />}
           {page === 12 && account.admin && (
             <>
               <AccessRequests/>
@@ -2240,11 +2320,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
               )}
             </>
           )}
-          {roleHome && <section className="pad priorities">
-            <h3>{activeRole} shortcuts</h3>
-            <div>{links.slice(0,4).map(i=>line(i,icons[i],navName(i)))}</div>
-          </section>}
-          {[0, 7].includes(page) && !roleHome && can("Team") && (
+          {[7].includes(page) && !roleHome && can("Team") && (
             <div className="overview">
               <section className="pad">
                 <div className="bar">
@@ -3278,7 +3354,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
               ) : bill &&
                 ["Subscription invoice", "Confirm payment"].includes(modal) ? (
                 <div className="invoice">
-                  <h2>Swahivo Warehouse</h2>
+                  <Brand />
                   <h3>
                     {bill.id} · {bill.status}
                   </h3>
@@ -3640,8 +3716,75 @@ function MapboxCheck({firm}){
     <p role="status">{status}</p>
     {sample&&<>
       {sample.route&&<p>{(sample.route.distance/1000).toFixed(1)} km · {journeyTime(sample.route.duration)} · ETA {arrival(sample.route.duration,sample.stamp)}</p>}
-      <div className="routePanel testStreets"><Streets view={sample}/></div>
+      <div className="routePanel testStreets"><MapboxTrackingMap view={sample}/></div>
     </>}
+  </div>
+}
+function MapboxTrackingMap({view,gps=null,full=false,resize=null}){
+  const host=useRef(null),runtime=useRef<any>(null),vehicleMarker=useRef<any>(null),routeKey=useRef("");
+  const [failed,fail]=state(false),[ready,init]=state(false);
+  const fit=()=>{
+    const rt=runtime.current;if(!rt)return;
+    const points=[...(view?.route?.geometry?.coordinates||[]),view?.a,view?.b,gps?[gps.lng,gps.lat]:null].filter(Boolean);
+    if(points.length>1){const bounds=new rt.gl.LngLatBounds(points[0],points[0]);points.forEach(p=>bounds.extend(p));rt.map.fitBounds(bounds,{padding:55,maxZoom:13,duration:450})}
+    else if(points.length)rt.map.easeTo({center:points[0],zoom:12,duration:450});
+  };
+  useEffect(()=>{
+    let gone=false,instance:any;
+    import("mapbox-gl").then(module=>{
+      if(gone||!host.current)return;
+      const gl=module.default||module;
+      instance=new gl.Map({container:host.current,style:{version:8,sources:{osm:{type:"raster",tiles:["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],tileSize:256,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'},swahivo:{type:"raster",tiles:["/api/store?tile={z}/{x}/{y}"],tileSize:512,attribution:'© <a href="https://www.mapbox.com/about/maps/">Mapbox</a>'}},layers:[{id:"paper",type:"background",paint:{"background-color":"#f4f7f6"}},{id:"osm-raster",type:"raster",source:"osm","paint":{"raster-opacity":1}},{id:"swahivo-raster",type:"raster",source:"swahivo","paint":{"raster-opacity":1}}]},center:[39.25,-6.8],zoom:10,attributionControl:true,scrollZoom:false,logoPosition:"bottom-left"});
+      runtime.current={map:instance,gl};
+      instance.addControl(new gl.NavigationControl({showCompass:false}),"top-right");
+      instance.on("load",()=>{
+        if(gone)return;
+        instance.addSource("delivery-route",{type:"geojson",data:{type:"FeatureCollection",features:[]}});
+        instance.addLayer({id:"route-shadow",type:"line",source:"delivery-route",layout:{"line-cap":"round","line-join":"round"},paint:{"line-color":"#ffffff","line-width":10,"line-opacity":0.9}});
+        instance.addLayer({id:"route-main",type:"line",source:"delivery-route",layout:{"line-cap":"round","line-join":"round"},paint:{"line-color":"#f97328","line-width":5}});
+        instance.addSource("route-points",{type:"geojson",data:{type:"FeatureCollection",features:[]}});
+        instance.addLayer({id:"route-points",type:"circle",source:"route-points",paint:{"circle-radius":7,"circle-color":["get","color"],"circle-stroke-color":"#fff","circle-stroke-width":3}});
+        init(true);
+      });
+      let mapboxFailed=false,osmFailed=false;
+      instance.on("error",event=>{
+        if(!event?.error?.status||event.error.status<400)return;
+        if(event.sourceId==="swahivo")mapboxFailed=true;
+        if(event.sourceId==="osm")osmFailed=true;
+        fail(mapboxFailed&&osmFailed);
+      });
+      instance.on("sourcedata",event=>{if(event.sourceId==="swahivo"||event.sourceId==="osm")fail(false)});
+    }).catch(()=>fail(true));
+    return ()=>{gone=true;try{instance?.remove()}catch{}runtime.current=null;vehicleMarker.current=null};
+  },[]);
+  useEffect(()=>{
+    const rt=runtime.current;if(!ready||!rt?.map?.isStyleLoaded())return;
+    const coords=view?.route?.geometry?.coordinates||[];
+    const feature=coords.length?{type:"Feature",properties:{},geometry:view.route.geometry}:null;
+    rt.map.getSource("delivery-route")?.setData({type:"FeatureCollection",features:feature?[feature]:[]});
+    const points=[view?.a&&{type:"Feature",properties:{color:"#0b9e62"},geometry:{type:"Point",coordinates:view.a}},view?.b&&{type:"Feature",properties:{color:"#f0b647"},geometry:{type:"Point",coordinates:view.b}}].filter(Boolean);
+    rt.map.getSource("route-points")?.setData({type:"FeatureCollection",features:points});
+    const place=gps?[gps.lng,gps.lat]:view?.at?[view.at.lng,view.at.lat]:null;
+    if(place){
+      if(!vehicleMarker.current){const pin=document.createElement("div");pin.className="mapboxVehiclePin";pin.setAttribute("aria-label","Live vehicle location");pin.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v10H3zM14 10h4l3 3v4h-7zM7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm11 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/></svg>';vehicleMarker.current=new rt.gl.Marker({element:pin,anchor:"center"}).setLngLat(place).addTo(rt.map)}
+      else vehicleMarker.current.setLngLat(place);
+      if(gps)rt.map.easeTo({center:place,duration:600,essential:false});
+    }
+    const nextKey=JSON.stringify([coords,view?.a,view?.b]);
+    if(nextKey!==routeKey.current){routeKey.current=nextKey;if(coords.length||view?.a||view?.b)fit()}
+  },[ready,view?.route?.geometry,view?.a?.[0],view?.a?.[1],view?.b?.[0],view?.b?.[1],gps?.lat,gps?.lng,gps?.t]);
+  return <div className="roadmap streetsFrame mapboxFrame">
+    <div ref={host} className="mapboxHost" aria-label="Mapbox live vehicle tracking map"/>
+    {failed&&<div className="tileError">Map tiles are unavailable. Check the Mapbox connection.</div>}
+    {gps&&<div className="mapboxLiveBadge"><i/> Live vehicle · {new Date(gps.t).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</div>}
+    <div className="mapButtons">
+      {resize&&<button title={full?"Close enlarged map":"Enlarge route"} onClick={()=>resize(!full)}>{full?<Minimize/>:<Maximize/>}</button>}
+      <button title="Zoom in" onClick={()=>runtime.current?.map.zoomIn()}><Plus/></button>
+      <button title="Zoom out" onClick={()=>runtime.current?.map.zoomOut()}><Minus/></button>
+      <button title="Fit route" onClick={fit}><Grid2X2/></button>
+      {gps&&<button title="Center live vehicle" onClick={()=>runtime.current?.map.easeTo({center:[gps.lng,gps.lat],zoom:13})}><LocateFixed/></button>}
+      {view?.b&&<button title="Destination" onClick={()=>runtime.current?.map.easeTo({center:view.b,zoom:13})}><MapPin/></button>}
+    </div>
   </div>
 }
 function Streets({view,gps=null,full=false,resize=null}){
@@ -3716,7 +3859,7 @@ function OnDemandMap(props){
 function WorldMap({message,firm}){
   const [view,setView]=state<any>(null),[note,setNote]=state(""),[busy,wait]=state(false);
   return <div className="routePanel globalMap">
-    <Streets key={JSON.stringify(view)} view={view}/>
+    <MapboxTrackingMap key={JSON.stringify(view)} view={view}/>
     <div className="mapReadout"><span>{note||message}</span>
       <form className="mapLinks" onSubmit={async e=>{
         e.preventDefault();
@@ -3769,13 +3912,58 @@ function RouteView({firm,id,gps,from,to,large,onTime}){
   if(!id||(!start&&!to))return <div className="mapBlank"><MapPin/><b>{id?"Route not set":"No active journey"}</b><span>{id?"Add an origin or destination to see the map.":"Select a shipment with a route to view its location."}</span></div>;
   const route=view?.route;
   return <div className={"routePanel globalMap"+(full?" fullscreen":"")}>
-    <Streets {...{view,gps,full,resize}}/>
+    <MapboxTrackingMap {...{view,gps,full,resize}}/>
     <div className="mapReadout">
       <div><b>{guestRole?"Simulated route · ":""}{gps?(Date.now()-gps.t<90000?(guestRole?"Demo GPS":"Live GPS"):"Last GPS")+" · "+fmt(gps.t):"Planned route · No GPS shared"}</b>
       <small>{loading?"Updating route…":route?(route.distance/1000).toFixed(1)+" km · "+journeyTime(route.duration)+" · ETA "+arrival(route.duration,view.stamp):!start||!to?"Both endpoints are required for an ETA.":"No road estimate. Check pickup and delivery addresses."}</small></div>
       <button disabled={loading} onClick={()=>again(n=>n+1)}>Refresh route</button>
     </div>
   </div>
+}
+function DashboardOverview({role,firm,account,data,moving,delivered,pending,vehicles,directory=[],route,open}){
+  const operational=!['Accountant','Company Admin','Super Admin','Viewer','Customer Service'].includes(role);
+  const selected=moving[0]||data.find(a=>a.d?.from&&a.d?.to)||data[0];
+  const rows=data.slice(0,5);
+  const statuses=[
+    ['Delivered',delivered.length,'#f97328'],
+    ['In transit',moving.length,'#3473f6'],
+    ['Pending',pending.length,'#eeb544'],
+  ];
+  const denom=Math.max(1,statuses.reduce((sum,x)=>sum+x[1],0));
+  const statusFill=`conic-gradient(${statuses.map((x,i)=>`${x[2]} ${statuses.slice(0,i).reduce((n,s)=>n+s[1],0)/denom*100}% ${statuses.slice(0,i+1).reduce((n,s)=>n+s[1],0)/denom*100}%`).join(',')})`;
+  const groups=new globalThis.Map();
+  data.forEach(a=>{const key=a.d?.from&&a.d?.to?`${a.d.from} → ${a.d.to}`:(a.status||'Other');groups.set(key,(groups.get(key)||0)+1)});
+  const routes=[...groups.entries()].sort((a,b)=>b[1]-a[1]).slice(0,4);
+  const members=role==='Company Admin'?(account.members||[]).slice(0,5):[];
+  const businesses=role==='Super Admin'?directory.slice(0,5):[];
+  const panelTitle=role==='Company Admin'?'Team members':role==='Super Admin'?'New businesses':role==='Accountant'?'Recent invoices':role==='Customer Service'?'Open requests':role==='Customer'?'My shipments':'Recent shipments';
+  const targetPage=role==='Accountant'?18:role==='Customer Service'?24:role==='Company Admin'?9:role==='Super Admin'?8:2;
+  return <section className="roleOverview">
+    <div className="roleOverviewTop">
+      <section className="rolePanel roleMapPanel">
+        <div className="rolePanelHead"><div><h3>{operational?'Live fleet tracking':role==='Super Admin'?'Subscription revenue':role==='Company Admin'?'Staff activity':role==='Accountant'?'Invoice activity':role==='Customer Service'?'Request activity':'Shipment status'}</h3><small>{operational?'Current routes and vehicle locations':'Workspace activity for the selected period'}</small></div>
+          <button onClick={()=>route(operational?27:targetPage)}>{operational?'Full map':'View all'} <ArrowRight/></button>
+        </div>
+        {operational ? selected ? <Geo firm={firm} id={selected.id} gps={selected.d?.gps} from={selected.d?.from} to={selected.d?.to} large/> : <div className="roleMapEmpty"><Map/><b>No active route yet</b><span>Create or select a shipment to see live tracking.</span><button className="primary" onClick={()=>route(2)}>Open shipments</button></div> :
+          <div className="roleBars" aria-label="Shipment status summary">{statuses.map(([name,value,color])=><div className="roleBarCol" key={name}><b>{value}</b><i style={{height:`${Math.max(8,Number(value)/denom*100)}%`,background:String(color)}}/><small>{name}</small></div>)}</div>}
+      </section>
+      <section className="rolePanel roleRecentPanel">
+        <div className="rolePanelHead"><h3>{panelTitle}</h3><button onClick={()=>route(targetPage)}>View all <ArrowRight/></button></div>
+        {members.length ? <div className="roleRecentList">{members.map((member,i)=><div className="roleRecentItem" key={member.email||i}><span className="roleRowIcon"><Users/></span><span><b>{member.name||member.email}</b><small>{member.role||'Team member'}</small></span><em className="statusGood">{member.status||'Active'}</em></div>)}</div> : businesses.length ? <div className="roleRecentList">{businesses.map((business,i)=><div className="roleRecentItem" key={business.id||i}><span className="roleRowIcon"><Building2/></span><span><b>{business.name}</b><small>{business.kind||business.plan||'Workspace'}</small></span><em className="statusGood">{business.state||'Active'}</em></div>)}</div> : <div className="roleRecentList">{rows.map((item,i)=><button className="roleRecentItem" key={item.id||i} onClick={()=>open('Package details',item)}><span className="roleRowIcon"><Package/></span><span><b>{item.id||'Shipment'}</b><small>{item.customer||item.product||'Workspace package'} · {item.d?.from||item.status}</small></span><em className={item.status==='Delivered'?'statusGood':item.status==='Dispatched'?'statusBlue':'statusWarm'}>{item.status||'Registered'}</em></button>)}{!rows.length&&<p className="empty">No recent activity to show.</p>}</div>}
+      </section>
+    </div>
+    <div className="roleOverviewBottom">
+      <section className="rolePanel roleStatusPanel"><div className="rolePanelHead"><h3>{role==='Branch Manager'||role.includes('Warehouse')?'Storage capacity':'Shipment status'}</h3><button onClick={()=>route(role.includes('Warehouse')||role==='Branch Manager'?1:2)}>Details <ArrowRight/></button></div>
+        <div className="roleStatusBody"><div className="roleDonut" style={{background:statusFill}}><b>{data.length}<small>Shipments</small></b></div><div className="roleLegend">{statuses.map(([name,value,color])=><div key={name}><i style={{background:String(color)}}/><span>{name}</span><b>{Math.round(Number(value)/denom*100)}%</b></div>)}</div></div>
+      </section>
+      <section className="rolePanel roleTrendPanel"><div className="rolePanelHead"><h3>{role==='Company Admin'?'Daily sign-ins':role==='Accountant'?'Payments this week':'Deliveries this week'}</h3><span className="periodPill">Last 7 days</span></div>
+        <div className="roleTrendBars">{['Thu','Fri','Sat','Sun','Mon','Tue','Wed'].map((day,i)=>{const value=data.filter(a=>new Date(a.created||Date.now()).getDay()===((i+4)%7)).length;return <div key={day}><i style={{height:`${Math.max(5,Math.min(100,value*19+10))}%`}}/><small>{day}</small></div>})}</div>
+      </section>
+      <section className="rolePanel roleRoutesPanel"><div className="rolePanelHead"><h3>{role==='Company Admin'?'Staff distribution':role==='Super Admin'?'Revenue by region':'Top routes'}</h3><button onClick={()=>route(targetPage)}>Details <ArrowRight/></button></div>
+        {routes.length?routes.map(([name,value],i)=><div className="roleRoute" key={name}><span><label>{name}</label><b>{Math.round(value/Math.max(1,data.length)*100)}%</b></span><i><s style={{width:`${Math.max(12,value/Math.max(...routes.map(r=>r[1]))*100)}%`}}/></i></div>):<p className="empty">Route totals appear as shipments are created.</p>}
+      </section>
+    </div>
+  </section>;
 }
 function DeliveryTracking({firm,data,open,watch,track,canShare}){
   const groups=["Pending","Transit","Delivered"];
@@ -3818,10 +4006,72 @@ function DeliveryTracking({firm,data,open,watch,track,canShare}){
 function dashboardName(a,session){
   return (session.admin && a.id==="main"?"Super Admin":a.role==="Owner"?a.kind:a.role)+" dashboard";
 }
+function ProviderAccess({session,load}){
+  const [kind,setKind]=state("Agent"),[name,setName]=state(""),[plan,setPlan]=state("Free");
+  const [code,setCode]=state(""),[problem,warn]=state(""),[message,say]=state(""),[busy,wait]=state(false);
+  const application=session.providerApplication;
+  const licenses=session.providerAccounts||[];
+  const active=licenses.find(item=>item.active);
+  const expired=licenses.find(item=>!item.active);
+  useEffect(()=>{
+    if(expired){setKind(expired.kind);setName(expired.name);setPlan(expired.plan);}
+  },[expired?.id]);
+  async function apply(e){
+    e.preventDefault();wait(true);warn("");say("");
+    try{
+      await request("",{auth:"provider_request",kind,name,plan,providerFirm:expired?.id||""});
+      await load();say("Request sent. The administrator will issue your code manually after payment or Free plan approval.");
+    }catch(e){warn(e.message)}finally{wait(false)}
+  }
+  async function activate(e){
+    e.preventDefault();wait(true);warn("");say("");
+    try{await request("",{auth:"provider_activate",code});setCode("");await load();}
+    catch(e){warn(e.message)}finally{wait(false)}
+  }
+  async function replaceCode(){
+    wait(true);warn("");say("");
+    try{await request("",{auth:"provider_request",kind:application.kind,name:application.name,plan:application.plan,providerFirm:application.providerFirm||""});await load();}
+    catch(e){warn(e.message)}finally{wait(false)}
+  }
+  return <section className="pad manage providerAccess">
+    <h3>Company or Agent access</h3>
+    {active?<>
+      <p>{active.name} · {active.kind} · {active.plan} plan</p>
+      <p>Annual access is active until {date(active.activationUntil)}. Plan shipment limits still reset monthly.</p>
+    </>:application?<>
+      <p>{application.kind} · {application.plan} plan · {application.name}</p>
+      {application.status==="pending"&&<p>Your request is waiting for manual code issuance after payment or Free plan approval.</p>}
+      {application.status==="issued"&&<form className="providerCodeForm" onSubmit={activate}>
+        <p>Your activation code is ready. Access starts for one year when the code is redeemed.</p>
+        <label>Activation code<input required autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value)} maxLength={100}/></label>
+        <button className="primary" disabled={busy}>{busy?"Activating…":"Activate provider access"}</button>
+      </form>}
+      {application.status==="expired"&&<><p>This code expired before activation. Request a replacement code from the administrator.</p><button disabled={busy} onClick={replaceCode}>{busy?"Sending…":"Request replacement code"}</button></>}
+    </>:<>
+      {expired&&<p>Your {expired.kind} access ended on {date(expired.activationUntil)}. Request a renewal code for this workspace.</p>}
+      {!expired&&<p>Choose Company or Agent and a plan. Provider access lasts one year from code activation. The Free plan allows 3 shipments each month. Paid plans require payment confirmation, and activation codes are issued manually.</p>}
+      <form onSubmit={apply}>
+        <label>Provider type<select value={kind} disabled={!!expired} onChange={e=>setKind(e.target.value)}><option>Company</option><option>Agent</option></select></label>
+        <label>{kind==="Company"?"Company name":"Agent name"}<input required maxLength={60} value={name} onChange={e=>setName(e.target.value)}/></label>
+        <label>Plan<select value={plan} onChange={e=>setPlan(e.target.value)}>
+          {Object.entries(plans).map(([name,terms])=><option key={name} value={name}>{name==="Enterprise"?"Enterprise · custom annual quote":name==="Free"?"Free · 3 shipments / month":money(terms.price*12)+" / year · "+terms.cap+" shipments / month"}</option>)}
+        </select></label>
+        <button className="primary" disabled={busy}>{busy?"Sending…":expired?"Request annual renewal code":"Apply for provider access"}</button>
+      </form>
+    </>}
+    {message&&<p role="status">{message}</p>}{problem&&<p role="alert">{problem}</p>}
+  </section>
+}
 function Portal({ session, back, load, enter }) {
   const [panel,selectPanel]=state(0),[drawer,showDrawer]=state(false);
   const [msg, say] = state(""),
-    [term, search] = state("");
+    [term, search] = state(""),[joinBusy,setJoinBusy]=state(false);
+  async function join(invite){
+    if(joinBusy)return;
+    setJoinBusy(true);say("");
+    try{await request(invite.id,{action:"Join",id:invite.id});await load();}
+    catch(e){say(e.message)}finally{setJoinBusy(false)}
+  }
   useEffect(() => {
     const h = setInterval(() => load(), 9000);
     return () => clearInterval(h);
@@ -3831,18 +4081,18 @@ function Portal({ session, back, load, enter }) {
     <aside className={drawer?"open":""}>
       <div className="brand"><Brand light/></div>
       <DemoReturn session={session}/>
-      {["Customer dashboard","My shipments","Settings"].map((name,i)=><button key={name} className={panel===i?"active":""} onClick={()=>{selectPanel(i);showDrawer(false)}}>{i===0?<LayoutDashboard/>:i===1?<Package/>:<Settings2/>}{name}</button>)}
-      <button onClick={()=>{showDrawer(false);selectPanel(3)}}><UserRoundCog/>Dashboard view</button>
+      {["Customer dashboard","My shipments","Settings","Service requests"].map((name,i)=><button key={name} className={panel===i?"active":""} onClick={()=>{selectPanel(i);showDrawer(false)}}>{i===0?<LayoutDashboard/>:i===1?<Package/>:i===2?<Settings2/>:<Truck/>}{name}</button>)}
+      <button onClick={()=>{showDrawer(false);selectPanel(4)}}><UserRoundCog/>Dashboard view</button>
       {session.preview?<button onClick={()=>window.location.assign("/login")}><ArrowRight/>Back to sign in</button>:<button onClick={signOut}><ArrowRight/>Sign out</button>}
     </aside>
     {drawer && <div className="shade" onClick={()=>showDrawer(false)}/>}
     <main><article className="portal">
       <div className="title">
-        <button className="mobile" onClick={()=>showDrawer(true)}><Menu/></button><h1>{["Customer Dashboard","My shipments","Settings","Dashboard view"][panel]}</h1>
-        <button onClick={()=>selectPanel(3)}>Dashboard view</button>
+        <button className="mobile" onClick={()=>showDrawer(true)}><Menu/></button><h1>{["Customer Dashboard","My shipments","Settings","Service requests","Dashboard view"][panel]}</h1>
+        <button onClick={()=>selectPanel(4)}>Dashboard view</button>
       </div>
       <p>{session.email}</p>
-      {panel===3 && <section className="pad rolePicker">
+      {panel===4 && <section className="pad rolePicker">
         <h3>My dashboards</h3>
         <div className="roleGrid">
           <button onClick={()=>selectPanel(0)}><b>Customer dashboard</b><small>My shipments and settings</small></button>
@@ -3855,7 +4105,7 @@ function Portal({ session, back, load, enter }) {
       {panel===0 && <div className="customerStats">
         <button onClick={()=>selectPanel(1)}><Package/>My shipments<strong>{session.mine.length}</strong></button>
         <button onClick={()=>selectPanel(1)}><Truck/>Delivered<strong>{session.mine.filter(a=>a.status==="Delivered").length}</strong></button>
-        <button onClick={()=>selectPanel(2)}><Settings2/>Service requests<strong>{session.requests.length}</strong></button>
+        <button onClick={()=>selectPanel(3)}><Settings2/>Service requests<strong>{session.requests.length}</strong></button>
       </div>}
       {panel<2 && <section className="pad">
         <h3>My shipments ({session.mine.length})</h3>
@@ -3893,7 +4143,17 @@ function Portal({ session, back, load, enter }) {
           ))}
       </section>}
       {panel===2 && <section className="pad manage">
+        {!!session.invites?.length&&<div className="manage">
+          <h3>Company invitations</h3>
+          {session.invites.map(invite=><div className="staff" key={invite.id}>
+            <span>{invite.name} · {invite.role}</span>
+            <button className="primary" disabled={joinBusy} onClick={()=>join(invite)}>{joinBusy?"Joining…":"Join workspace"}</button>
+          </div>)}
+        </div>}
+        {!session.preview&&<ProviderAccess session={session} load={load}/>}
         <button onClick={()=>back(false)}>Manage accounts and invitations</button>
+      </section>}
+      {panel===3 && <section className="pad manage">
         <h3>Service requests</h3>
         {session.providers.length===0 ? <p>Your provider will appear once a shipment is linked to your sign-in email.</p> : <form
           onSubmit={async (e) => {
@@ -4437,24 +4697,25 @@ function SitePrices(){
   return <>
     <div className="webTiers">{Object.keys(plans).map((name,i)=><button key={name} aria-pressed={tier===i} onClick={()=>set(i)}>{name}</button>)}</div>
     <div className="webPrices">{Object.entries(plans).map(([name,plan],i)=><div key={name} className={tier===i?"picked":""}>
-      <h3>{name}</h3><strong>{plan.price?"TZS "+plan.price.toLocaleString("en-US"):"Custom quote"}</strong>
-      <p>{plan.price?"Monthly · "+plan.seats+" users":"Custom user limits"}<br/>{plan.cap?plan.cap.toLocaleString("en-US")+" shipments / month":"Custom shipment volume"}</p>
-      <a className="webBtn" href={"/signup?plan="+name}>{i===0?"Get started":"Choose "+name}</a>
+      <h3>{name}</h3><strong>{name==="Enterprise"?"Custom quote":plan.price?"TZS "+(plan.price*12).toLocaleString("en-US")+" / year":"Free"}</strong>
+      <p>{name==="Enterprise"?"Annual custom service terms":plan.seats+(plan.seats===1?" user":" users")+" · one year"}<br/>{plan.cap?plan.cap.toLocaleString("en-US")+" shipments / month":"Custom shipment volume"}</p>
+      <a className="webBtn" href="/signup">{name==="Free"?"Start free":"Start as customer"}</a>
       {i>0&&<b>Everything in {Object.keys(plans)[i-1]}, plus</b>}
       {plan.features.map(f=><div key={f}><Check/>{f}</div>)}
     </div>)}</div>
-    <p className="priceNote">New businesses start on Agent. Change plans or request an Enterprise quote under Subscription after activation. Payments are confirmed manually.</p>
+    <p className="priceNote">Customers can create an account and apply for Company or Agent access from their dashboard. Provider activation lasts one year from code redemption. Paid plans are paid for the year and manually confirmed; the Free plan allows 3 shipments per month.</p>
   </>
 }
 function SiteHelp({site}){
   const [term,update]=state("");
   const answers=[
-    ["How do I create a business account?","Select Sign up, choose Company or Agent and request activation. Verify your email with the administrator and enter your code to create a password."],
-    ["How do I join as staff?","Ask your manager to invite your email under Users & Permissions. Sign up as Staff using that address. Accept the invitation in Businesses."],
+    ["How do I get a customer account?","Create a customer account with the email used on your shipment. You can also join a company invitation using that email."],
+    ["How do I apply as a Company or Agent?","Open your Customer dashboard, choose Company or Agent and a plan, then submit the request. The administrator manually sends an activation code after payment or Free plan approval. Access lasts one year from activation."],
+    ["How do I join as staff?","Ask your manager to invite your email under Users & Permissions. Sign in with that email and join the invited workspace."],
     ["How can I track my shipment?","Sign in as a customer using the email attached to the package. Open My shipments and select View on map when a route or location is available."],
     ["How do I share a vehicle location?","Open Live Tracking on a Professional or Enterprise workspace. Choose your assigned shipment and select Share this device’s GPS. Allow location access and keep the page open."],
     ["How do I change plans?","Owners can open Subscription to see available plans and monthly limits. Review your usage before downgrading."],
-    ["What if I forgot my password?","Select Forgot password on the login page. Request a recovery code and use it to choose a new password."]
+    ["What if I forgot my password?","Open /forgot-password to request a secure password reset link."]
   ].filter(a=>a.join(" ").toLowerCase().includes(term.toLowerCase().trim()));
   return <div className="webHelp">
     <input aria-label="Search help" type="search" placeholder="Search help articles" value={term} onChange={e=>update(e.target.value)}/>
@@ -4479,7 +4740,7 @@ export function Website({page="home"}){
         <a href="/product" className="webPill"><img alt="" src={mark(site,"darkIcon")}/>{site.announcement||"Warehouse & delivery management"}<ArrowRight/></a>
         <h1>{copy(site,"heading")}</h1><p>{copy(site,"intro")}</p>
         <div className="webActions"><a className="webBtn" href="/signup">Get started <ArrowUpRight/></a><a className="webBtn ghost" href="/product">Explore product</a></div>
-      </div>:<div className="webTitle"><small>{product?"PLATFORM":page==="pricing"?"MONTHLY PLANS":"HELP CENTER"}</small><h1>{copy(site,product?"features":page==="pricing"?"pricing":"support")}</h1></div>}
+      </div>:<div className="webTitle"><small>{product?"PLATFORM":page==="pricing"?"ANNUAL PROVIDER PLANS":"HELP CENTER"}</small><h1>{copy(site,product?"features":page==="pricing"?"pricing":"support")}</h1></div>}
     </div>
     <div className="webBody">
       {(home||product)&&<>
@@ -4493,7 +4754,7 @@ export function Website({page="home"}){
     </div>
     <div className="webFoot"><div><a href="/"><img src={mark(site,"lightLogo")} className="siteMark" alt="Swahivo"/></a>
       {siteNav.map(([name,url])=><a key={url} href={url}>{name}</a>)}<a href="/dashboard">Dashboard</a></div>
-      <div><span className="webSignature"><img src={mark(site,"lightIcon")} alt=""/>© {new Date().getFullYear()} Swahivo</span><span>swahivo.com</span></div>
+      <div><span className="webSignature"><img src={mark(site,"lightIcon")} alt="Swahivo"/>© {new Date().getFullYear()}</span><span>swahivo.com</span></div>
     </div>
   </div>
 }

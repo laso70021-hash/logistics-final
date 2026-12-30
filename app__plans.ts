@@ -1,4 +1,15 @@
 export const plans = {
+  Free: {
+    price: 0,
+    seats: 1,
+    cap: 3,
+    features: [
+      "One workspace user",
+      "Shipment registration and tracking",
+      "3 shipments each month",
+      "Customer portal access",
+    ],
+  },
   Agent: {
     price: 49000,
     seats: 3,

@@ -788,6 +788,77 @@ label select {
   margin: 10vh auto;
   width: min(94%, 550px);
 }
+.warehouseLoadScreen {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 100dvh;
+  margin: 0;
+  padding: 24px;
+  color: #5a6b69;
+  background: #fff;
+  color-scheme: light;
+  font: 15px system-ui, sans-serif;
+  text-align: center;
+}
+.warehouseLoadContent {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(300px, 100%);
+}
+.warehouseLoadLogo {
+  display: block;
+  width: 260px;
+  max-width: 100%;
+  animation: warehouseLogoBreathe 2s ease-in-out infinite;
+}
+.warehouseLoadLogo img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.warehouseLoadBar {
+  width: 180px;
+  height: 4px;
+  margin: 36px 0 14px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #dcefed;
+}
+.warehouseLoadFill {
+  width: 40%;
+  height: 100%;
+  border-radius: 4px;
+  background: #17948a;
+  animation: warehouseLoadSlide 1.3s ease-in-out infinite;
+}
+.warehouseLoadStatus {
+  margin: 0;
+}
+@keyframes warehouseLogoBreathe {
+  50% { opacity: 0.55; transform: scale(0.97); }
+}
+@keyframes warehouseLoadSlide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+@media (prefers-color-scheme: dark) {
+  .warehouseLoadScreen {
+    color: #a7c4c0;
+    background: #0b1f1d;
+    color-scheme: dark;
+  }
+  .warehouseLoadBar { background: #1f3d3a; }
+  .warehouseLoadFill { background: #fff; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .warehouseLoadLogo,
+  .warehouseLoadFill {
+    animation: none;
+  }
+  .warehouseLoadFill { width: 100%; }
+}
 .manage,
 .welcome,
 .invoice {
@@ -2064,9 +2135,7 @@ footer span:nth-child(5):before {
 .accessPanel form{margin:22px 0 0;display:block}
 .accessPanel label{font-weight:600}
 .accessPanel input,.accessPanel select,.accessPanel button.primary{display:flex;width:100%;height:44px;margin-top:7px;justify-content:center}
-.accessPanel .forgot{margin:-6px 0 12px auto}
 .accessLinks{margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.adminEntry{display:block;border-top:1px solid #e2eaf4;margin-top:20px;padding-top:16px;font-size:12px;text-align:center;color:#456281}
 .accessInfo{background:#eef6ff;border-radius:8px;padding:12px}
 .accessPanel [role=alert],.authQueue [role=alert]{color:#ab2737}
 .authQueue{margin-bottom:14px;overflow-wrap:anywhere}
@@ -2172,10 +2241,10 @@ main .deliveryBoard{border:none;border-radius:0;height:calc(100dvh - 105px)}
   inset: 0;
   display: grid;
   place-items: center;
-  overflow: auto;
-  padding: 20px;
-  background: radial-gradient(ellipse at center, #fff 15%, #f3f7fd 100%);
-  color: #0b1c36;
+  overflow: hidden;
+  padding: 24px;
+  background: #fff;
+  color: #5a6b69;
   text-align: center;
   font-family: system-ui, sans-serif;
 }
@@ -2183,47 +2252,52 @@ main .deliveryBoard{border:none;border-radius:0;height:calc(100dvh - 105px)}
   display: flex;
   flex-direction: column;
   align-items: center;
+  width: min(300px, 100%);
+}
+.warehouseLogo {
+  display: block;
+  width: 260px;
   max-width: 100%;
+  animation: warehouseBreathe 2s ease-in-out infinite;
 }
-.warehouseIntro img {object-fit:contain;
-  width: 58px;
-  height: 62px;
-  filter: drop-shadow(0 8px 10px #135aca20);
-  margin-bottom: 21px;
+.warehouseLogo img {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
 }
-.warehouseIntro strong {
-  font-size: clamp(21px, 4.5vw, 27px);
-  letter-spacing: -.04em;
-  line-height: 1.25;
-}
-.warehouseIntro span {
-  margin-top: 8px;
-  font-size: 14px;
-  color: #566782;
+@keyframes warehouseBreathe {
+  50% {opacity: .55; transform: scale(.97)}
 }
 .warehouseProgress {
-  width: min(190px, 65vw);
+  width: min(180px, 65vw);
   height: 4px;
-  margin-top: 24px;
-  background: #e1ebfa;
+  margin: 36px 0 14px;
+  background: #dcefed;
   border-radius: 8px;
   overflow: hidden;
 }
-.warehouseProgress::after {
-  content: "";
+.warehouseProgressFill {
   display: block;
-  width: 44%;
+  width: 40%;
   height: 100%;
-  background: #146cf4;
+  background: #17948a;
   border-radius: inherit;
-  animation: warehouseSlide 1.35s ease-in-out infinite;
+  animation: warehouseSlide 1.3s ease-in-out infinite;
 }
 @keyframes warehouseSlide {
   from {transform: translateX(-100%)}
-  to {transform: translateX(228%)}
+  to {transform: translateX(250%)}
+}
+ .warehouseLoadingStatus {font-size:15px;color:inherit}
+@media (prefers-color-scheme: dark) {
+  .warehouseSplash {background:#0b1f1d;color:#a7c4c0}
+  .warehouseProgress {background:#1f3d3a}
+  .warehouseProgressFill {background:#fff}
 }
 @media (prefers-reduced-motion: reduce) {
-  .warehouseProgress::after {animation: none; margin: auto}
+  .warehouseLogo,.warehouseProgressFill {animation:none}
+  .warehouseProgressFill {width:100%}
 }
 .customerStats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:14px;margin:20px 0}
 .customerStats button{display:flex;align-items:center;gap:10px;padding:20px 16px;background:white;border:1px solid #dae5f1;border-radius:12px;color:#12284a;font-weight:600}
@@ -2234,3 +2308,115 @@ main .deliveryBoard{border:none;border-radius:0;height:calc(100dvh - 105px)}
 .portal .roleGrid button{white-space:normal;overflow-wrap:anywhere}
 .accessPanel .guestLaunch{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:48px;margin-top:12px;color:#076b64;border:1px solid #9ad4cb;background:#effbf8;font-weight:650;border-radius:10px}
 .accessPanel .guestLaunch:hover{background:#ddf5ef;border-color:#098576}
+
+/* Swahivo operations workspace · visual system shared by all role dashboards */
+body{--line:#e2e6ea;--blue:#356df3;--nav:clamp(224px,14.6vw,350px);--sw-orange:#f97328;--sw-teal:#15978d;background:#f8f9fb;color:#191f29;font:15px Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+aside{background:#fff;color:#202833;border-right:1px solid #e7e9ed;padding:0 18px;scrollbar-color:#cbd1d7 transparent}
+.brand{height:112px;margin:0 -18px 18px;padding:0 26px;border-bottom:1px solid #eceef1;color:#15978d;font-size:27px;font-weight:750;letter-spacing:-.8px}
+.brand div{color:#15978d}
+.brand small{color:#75808c}
+aside h6{color:#8b929d;font-size:11px;font-weight:750;letter-spacing:.05em;margin:17px 12px 7px}
+aside button,aside button.sub{color:#424b57;border-radius:11px;padding:13px 14px;margin:2px 0;font-size:14px;font-weight:500;gap:12px}
+aside button svg{width:20px;height:20px;stroke-width:1.8}
+aside button:hover{background:#f4f5f6;color:#1b222c}
+aside button.active{background:var(--sw-orange);color:#fff;font-weight:700}
+aside button.active:hover{background:#e9651f;color:#fff}
+aside .primary,.primary{background:var(--sw-orange);color:#fff;border:0;border-radius:10px;font-weight:650}
+aside .primary:hover,.primary:hover{background:#e9651f}
+main{margin-left:var(--nav);min-width:0}
+main header{height:110px;min-height:110px;background:#f8f9fb;border:0;padding:14px clamp(18px,2.2vw,42px);gap:18px;display:flex}
+.headerTitle{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-width:220px;flex:1 1 280px;gap:0}
+.headerTitle h1{font-size:27px;line-height:1.15;font-weight:720;letter-spacing:-.8px;color:#191f29}
+.headerTitle small{font-size:13px;color:#727c89;margin-top:5px;white-space:nowrap}
+.headerTitle i{font-style:normal;margin:0 9px}
+main header .search{width:min(27vw,430px);min-width:195px;margin:0 auto 0 0;background:#f0f2f4;border:0;border-radius:11px;color:#7a8490}
+main header .search input{font-size:14px}
+main header .search>.primary{background:transparent;color:#1d2530;border:0;width:36px}
+main header .search>button svg{width:18px}
+main header .plain{color:#303844;background:transparent;position:relative}
+main header .plain:has(svg){min-width:42px}
+main header .plain:has(svg)::after{content:"";position:absolute;width:8px;height:8px;right:9px;top:8px;border-radius:50%;background:var(--sw-orange)}
+.headerPeriod select{padding:11px 13px;border-radius:10px;background:#fff;min-width:142px;color:#303844}
+.headAction{padding:12px 17px;min-width:152px;height:44px;white-space:nowrap}
+.headAction svg{width:18px}
+main header .profile{background:transparent;color:#26303b;border:0;gap:9px}
+main header .profile .avatar{background:#eaf0ff;color:#356df3}
+main header .profile small{font-size:11px}
+article{max-width:2200px;padding:5px clamp(18px,2.2vw,42px) 22px}
+article>.title{display:none}
+article>section,.rolePanel{border-radius:15px;box-shadow:none;border-color:#e2e6ea}
+h1,h3,strong{color:#191f29}
+h1{font-size:28px}
+h3{font-size:17px;font-weight:680;letter-spacing:-.25px}
+small{color:#707b88}
+button,select,input{border-radius:9px}
+button:hover,tr:hover{background:#fff4ed}
+.stats{gap:15px;margin-top:4px;margin-bottom:22px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.stats button{position:relative;min-height:155px;padding:20px 22px 15px;display:grid;grid-template-columns:minmax(0,1fr) 34px;grid-template-rows:auto 1fr auto;align-items:start;gap:4px 8px;border-radius:15px;text-align:left;background:#fff;color:#59626e;border-color:#e2e6ea}
+.stats button:hover{border-color:#cfd5dc;background:#fff}
+.stats button>div{grid-column:1;grid-row:1/3;align-self:start;font-size:14px;color:#59626e}
+.stats button strong{font-size:28px;line-height:1.1;margin-top:12px;color:#191f29}
+.stats button>span{grid-column:2;grid-row:1;justify-self:end;width:30px;height:30px;border-radius:8px;background:transparent!important;color:#78818d}
+.stats button>span svg{width:21px;height:21px}
+.stats .kline{grid-column:1/-1;grid-row:3;display:flex;width:100%;height:35px;margin-top:5px;color:var(--sw-orange)}
+.stats .kline>div{display:none}
+.stats .kline svg{width:100%;height:34px;overflow:visible}
+.stats .kline polyline{stroke-width:2.2;stroke:currentColor}
+.stats button:nth-child(2) .kline{color:#356df3}.stats button:nth-child(3) .kline{color:#109c61}
+.stats.roleStats{grid-template-columns:repeat(4,minmax(0,1fr))}
+.stats.roleStats button{min-height:155px}
+.overview{gap:15px;margin-top:15px}
+.overview>section,.workspace>section,.roleOverview .rolePanel{border:1px solid #e2e6ea;border-radius:15px;background:#fff}
+.overview .bar,.rolePanelHead{min-height:54px;padding:0 0 12px;border-bottom:1px solid #edf0f2;margin:0 0 15px}
+.overview .bar button,.rolePanelHead button{color:#fa6c22;background:transparent;border:0;padding:6px;font-weight:650}
+.overview .bar select{border-radius:9px}
+th{background:#f5f6f7;color:#5c6570;font-size:12px;font-weight:700}
+td,th{padding:15px 17px;border-color:#e7eaed}
+.scroll{border-radius:0 0 12px 12px}
+.list .bar{min-height:61px;padding:12px 18px}
+.list{border:1px solid #e2e6ea;border-radius:15px;overflow:hidden}
+.list .bar button,.list select{border-radius:9px}
+.roleOverview{display:grid;gap:15px;margin-top:4px}
+.roleOverviewTop{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,.9fr);gap:15px}
+.roleOverviewBottom{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr);gap:15px}
+.rolePanel{padding:20px;min-width:0}
+.rolePanelHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.rolePanelHead>div{min-width:0}
+.rolePanelHead small{margin-top:4px}
+.rolePanelHead button{white-space:nowrap}
+.rolePanelHead button svg{width:15px;height:15px}
+.roleMapPanel .routePanel{margin:0}
+.roleMapPanel .roadmap{height:clamp(300px,33vw,475px);border-radius:11px}
+.roleMapPanel .mapReadout{margin-top:9px}
+.roleRecentList{display:flex;flex-direction:column}
+.roleRecentItem{display:flex;width:100%;align-items:center;gap:12px;padding:13px 1px;border:0;border-bottom:1px solid #edf0f2;border-radius:0;text-align:left;background:transparent;color:#252d37}
+.roleRecentItem:last-child{border-bottom:0}
+.roleRecentItem>span:nth-child(2){min-width:0;flex:1}
+.roleRecentItem b{font-size:13px;font-weight:680;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.roleRecentItem small{font-size:12px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.roleRowIcon{width:40px;height:40px;display:grid;place-items:center;border:1px solid #e6e9ec;border-radius:10px;color:var(--sw-orange);flex:none}
+.roleRowIcon svg{width:19px;height:19px}
+.roleRecentItem em{font-size:11px;font-style:normal;font-weight:600;white-space:nowrap;padding:6px 9px;border-radius:8px;background:#f0f6ff;color:#356df3}
+.roleRecentItem .statusGood{background:#edf8f3;color:#08955a}.roleRecentItem .statusWarm{background:#fff6e9;color:#c37a00}
+.roleBars{height:clamp(250px,28vw,390px);padding:25px 8% 4px;display:flex;align-items:end;justify-content:space-around;gap:18px;background:repeating-linear-gradient(to bottom,transparent 0,transparent calc(25% - 1px),#e7eaee calc(25% - 1px),#e7eaee 25%)}
+.roleBarCol{height:100%;display:flex;align-items:center;justify-content:end;flex-direction:column;gap:9px;flex:1}
+.roleBarCol b{font-size:12px;color:#687380}.roleBarCol i{width:min(42px,60%);border-radius:7px 7px 0 0;min-height:8px}.roleBarCol small{font-size:11px}
+.roleStatusBody{display:flex;align-items:center;justify-content:center;gap:24px;min-height:160px}
+.roleDonut{width:140px;height:140px;border-radius:50%;display:grid;place-items:center;position:relative;flex:none}
+.roleDonut:before{content:"";position:absolute;inset:18px;border-radius:50%;background:white}
+.roleDonut>b{position:relative;text-align:center;font-size:26px}.roleDonut small{font-size:11px;margin-top:4px;font-weight:500}
+.roleLegend{display:flex;flex-direction:column;gap:14px;min-width:145px}
+.roleLegend>div{display:grid;grid-template-columns:9px minmax(75px,1fr) auto;align-items:center;gap:8px;font-size:12px}
+.roleLegend i{width:8px;height:8px;border-radius:50%}.roleLegend b{font-size:12px}
+.roleTrendBars{height:155px;display:flex;justify-content:space-around;align-items:end;gap:8px;padding:10px 6px 0;background:repeating-linear-gradient(to bottom,transparent 0,transparent calc(33% - 1px),#e8ebef calc(33% - 1px),#e8ebef 33%)}
+.roleTrendBars>div{height:100%;display:flex;align-items:center;justify-content:end;flex-direction:column;gap:8px;flex:1}
+.roleTrendBars i{width:62%;max-width:28px;min-height:6px;background:var(--sw-orange);border-radius:5px 5px 0 0}.roleTrendBars small{font-size:10px}
+.periodPill{padding:8px 10px;border:1px solid #e2e6ea;border-radius:8px;font-size:12px;color:#687380;white-space:nowrap}
+.roleRoute{margin-top:16px}.roleRoute>span{display:flex;justify-content:space-between;gap:10px;font-size:12px}.roleRoute label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.roleRoute b{font-size:12px}.roleRoute>i{display:block;height:6px;background:#eef0f3;border-radius:8px;margin-top:7px;overflow:hidden}.roleRoute>i>s{display:block;height:100%;background:var(--sw-orange);border-radius:inherit}.roleRoute:nth-of-type(3)>i>s{background:#303844}.roleRoute:nth-of-type(4)>i>s{background:#eeb544}.roleRoute:nth-of-type(5)>i>s{background:#356df3}
+.roleMapEmpty{min-height:300px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#79838e;text-align:center}.roleMapEmpty svg{width:38px;height:38px;color:#14978d}.roleMapEmpty b{color:#27303a}.roleMapEmpty button{margin-top:5px}
+.mapboxFrame{overflow:hidden;border-radius:11px}.mapboxHost{position:absolute;inset:0;z-index:0}.mapboxFrame .mapboxgl-canvas{outline:0}.mapboxFrame .mapboxgl-ctrl-attrib{font-size:10px}.mapboxFrame .mapboxgl-ctrl-group{border-radius:9px;box-shadow:0 1px 5px #1d27311a}.mapboxVehiclePin{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:#f97328;border:3px solid white;box-shadow:0 2px 8px #17233150;color:white}.mapboxVehiclePin svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.mapboxLiveBadge{position:absolute;z-index:2;left:12px;top:12px;display:flex;align-items:center;gap:8px;padding:8px 11px;border-radius:9px;background:#fff;color:#313a45;font-size:11px;font-weight:650;box-shadow:0 2px 10px #1d273122}.mapboxLiveBadge i{width:8px;height:8px;border-radius:50%;background:#0ca564}
+body:has(.deliveryBoard){background:#f8f9fb}body:has(.deliveryBoard) aside{background:#fff;color:#202833;border-right:1px solid #e7e9ed}body:has(.deliveryBoard) aside button{color:#424b57}body:has(.deliveryBoard) aside button:is(.active,:hover){background:var(--sw-orange);color:#fff}body:has(.deliveryBoard) .brand{color:#15978d;border-bottom-color:#eceef1}body:has(.deliveryBoard) .brand div{color:#15978d}body:has(.deliveryBoard) main header{background:#f8f9fb;border-color:#e7e9ed}
+@media(max-width:1150px){main header{gap:10px}.headerTitle{min-width:180px}.headerTitle h1{font-size:23px}.headerPeriod select{min-width:118px}.headAction{min-width:125px;padding-inline:11px}.roleOverviewTop{grid-template-columns:minmax(0,1.4fr) minmax(265px,1fr)}.roleOverviewBottom{grid-template-columns:repeat(2,minmax(0,1fr))}.roleRoutesPanel{grid-column:1/-1}}
+@media(max-width:1060px){main{margin-left:0}}
+@media(max-width:850px){main header{height:auto;min-height:74px;padding:10px 16px;flex-wrap:wrap}.headerTitle{order:1;flex:1 1 calc(100% - 50px);min-width:0}.headerTitle h1{font-size:21px}.headerTitle small{white-space:normal}.mobile{display:flex;order:0}main header .search{order:2;flex:1 1 100%;width:auto;min-width:0}.headerPeriod{order:3}.headAction{order:4}.profile{order:5}.roleOverviewTop,.roleOverviewBottom{grid-template-columns:1fr}.roleRoutesPanel{grid-column:auto}.roleMapPanel .roadmap{height:360px}}
+@media(max-width:560px){article{padding:4px 12px 18px}.stats,.stats.roleStats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}.stats button,.stats.roleStats button{min-height:132px;padding:14px 13px}.stats button strong{font-size:23px;margin-top:9px}.stats button>div{font-size:12px}.stats .kline{height:27px}.stats .kline svg{height:26px}.headerPeriod select{min-width:125px}.headAction{min-width:0;font-size:12px}.headAction svg{width:15px}.rolePanel{padding:15px}.rolePanelHead{align-items:flex-start}.rolePanelHead h3{font-size:15px}.rolePanelHead button{font-size:11px}.roleMapPanel .roadmap{height:300px}.roleRecentItem{gap:8px}.roleRecentItem em{font-size:10px;padding:5px 6px}.roleRowIcon{width:34px;height:34px}.roleStatusBody{gap:13px}.roleDonut{width:116px;height:116px}.roleDonut:before{inset:15px}.roleLegend{min-width:0;flex:1}.roleLegend>div{grid-template-columns:8px minmax(55px,1fr) auto;gap:5px;font-size:11px}.roleLegend b{font-size:11px}.headerTitle{padding-right:2px}.headerTitle h1{font-size:20px}.headerTitle small{font-size:11px}}

@@ -1,10 +1,18 @@
 import {Miniflare} from 'miniflare'
 import {readFileSync,readdirSync} from 'node:fs'
-import {stripTypeScriptTypes} from 'node:module'
+import {stripTypeScriptTypes,createRequire} from 'node:module'
+import {fileURLToPath} from 'node:url'
 import assert from 'node:assert/strict'
-const code=['app/plans.ts','app/api/store/auth.ts','app/api/store/route.ts'].map((path,i)=>readFileSync(path,'utf8').split('\n').slice(i===2?3:0).join('\n')).join('\n')
-const script=stripTypeScriptTypes("import {env} from 'cloudflare:workers';\n"+code+"\nexport default {fetch:run}")
-const mf=new Miniflare({compatibilityFlags:['nodejs_compat'],compatibilityDate:'2026-05-15',modules:true,script,d1Databases:['DB'],bindings:{WAREHOUSE_OWNER:'admin@test.invalid'}})
+const code=['app/plans.ts','app/api/store/auth.ts','app/api/store/route.ts'].map((path,i)=>{
+ let source=readFileSync(path,'utf8');
+ if(i===2)source=source.replace(/import\s*\{\s*authenticate\s*\}\s*from\s*["']\.\/auth["'];?\r?\n/g,'');
+ return source.split('\n').slice(i===2?3:0).join('\n')
+}).join('\n')
+const source=stripTypeScriptTypes("import {env} from 'cloudflare:workers';\n"+code+"\nexport default {fetch:run}")
+const {build}=createRequire(import.meta.url)('wrangler/node_modules/esbuild')
+const bundle=await build({stdin:{contents:source,resolveDir:process.cwd(),sourcefile:'tests/access-worker.js',loader:'js'},bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers','node:crypto'],write:false})
+const script=bundle.outputFiles[0].text
+const mf=new Miniflare({compatibilityFlags:['nodejs_compat'],compatibilityDate:'2026-05-15',modules:true,script,scriptPath:fileURLToPath(import.meta.url),d1Databases:['DB'],bindings:{WAREHOUSE_OWNER:'admin@test.invalid'}})
 try{
 const db=await mf.getD1Database("DB")
 for(const f of readdirSync('drizzle').filter(x=>x.endsWith('.sql')).sort()){
@@ -22,38 +30,24 @@ const send=async(data,cookie='',status=200,admin=false)=>{
 }
 await send(null,'',401)
 await send(null,'',200,true)
-const pass=crypto.randomUUID()
-let owner
-for(const kind of ['Company','Agent','Customer','Staff']){
- const email=kind.toLowerCase()+'@test.invalid'
- if(kind==='Staff')await send({firm:owner.firm,action:'Invite',email,role:'Warehouse Manager'},owner.cookie)
- const issue=async purpose=>{
-  await send({auth:'request',purpose,kind,name:'Test company',email})
-  const queue=await send({auth:'queue'},'',200,true)
-  const {nonce}=queue.items.find(i=>i.email===email)
-  return (await send({auth:'issue',nonce},'',200,true)).code
- }
- const code=await issue('register')
- const registration={auth:'activate',email,code,password:pass}
- const {cookie}=await send(registration)
- await send(registration,'',403)
- const home=await send(null,cookie)
- assert.equal(home.loginKind,kind)
- if(kind==='Company')owner={cookie,firm:home.accounts[0].id}
- if(kind==='Staff')assert.equal(home.accounts[0].role,'Warehouse Manager')
- if(kind==='Customer')assert.equal(home.accounts.length,0)
- await send({auth:'queue'},cookie,403)
- const login=await send({auth:'login',email,password:pass})
- const logout=await send({auth:'logout'},login.cookie)
- await send(null,login.cookie,401)
- await send(null,logout.cookie,401,true)
- const password=crypto.randomUUID()
- await send({auth:'reset',email,code:await issue('reset'),password})
- await send(null,cookie,401)
- await send({auth:'login',email,password:pass},'',401)
- const restored=await send({auth:'login',email,password})
- assert.equal((await send(null,restored.cookie)).email,email)
- if(kind==='Company')owner.cookie=restored.cookie
-}
+await send({auth:'customer_register'},'',401)
+await send({auth:'provider_request',kind:'Company',name:'Test company',plan:'Business'},'',401)
+const email='company@test.invalid'
+await send({auth:'request',purpose:'register',kind:'Company',name:'Test company',email})
+const queue=await send({auth:'queue'},'',200,true)
+const pending=queue.items.find(i=>i.email===email)
+assert(pending?.nonce)
+const issued=await send({auth:'issue',nonce:pending.nonce},'',200,true)
+assert.equal(issued.purpose,'register')
+await send({auth:'activate',email,code:issued.code,password:crypto.randomUUID()},'',401)
+await send({auth:'request',purpose:'reset',email},'',400)
+await send({auth:'legacy_verify',email,password:crypto.randomUUID()},'',401)
+const demo=await send({auth:'demo',role:'Company'},'',200,true)
+const home=await send(null,demo.cookie,200,true)
+assert.equal(home.loginKind,'Company')
+await send({auth:'queue'},demo.cookie,403)
+const logout=await send({auth:'logout'},demo.cookie)
+await send(null,logout.cookie,401)
+await send({auth:'gateway'},'',401)
 console.log(count+' worker runtime checks passed')
 }finally{await mf.dispose()}

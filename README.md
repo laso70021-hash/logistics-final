@@ -12,7 +12,7 @@ The warehouse opens with 96 interactive locations per floor. Use Assign package 
 
 ## Configuration
 
-Use a trusted authenticated Sites gateway with a Cloudflare D1 binding named DB. Apply the ordered SQL migrations under drizzle once. Set WAREHOUSE_OWNER to the lowercase bootstrap account email and MAPBOX_PUBLIC_TOKEN to a server secret restricted to Mapbox directions, geocoding and static tiles. No credentials or production database are included. Existing gateway identity comes from trusted oai-authenticated-user-id and oai-authenticated-user-email headers. Never expose this server directly with client-controlled identity headers. Hosting manifest identity must match your own deployment.
+The warehouse API uses Neon Postgres when DATABASE_URL is configured and retains a Cloudflare D1 fallback for local fixtures. Set NEON_AUTH_BASE_URL for the branch used by the build; the API verifies tokens with that branch's Neon Auth JWKS. Apply the ordered migrations through 0009. Set WAREHOUSE_OWNER to the lowercase bootstrap account email and MAPBOX_PUBLIC_TOKEN to a server secret restricted to Mapbox directions, geocoding and static tiles. Existing gateway identity comes from trusted oai-authenticated-user-id and oai-authenticated-user-email headers. Never expose this server directly with client-controlled identity headers. Hosting manifest identity must match your own deployment.
 
 The site access list is independent of business membership. Add staff under Users & Permissions. New staff register with that email and existing users accept through Businesses. Customers sign in with their authorized package email. Customer access is free. Owner and manager permissions cover the business. Branch Manager is an operational role with visibility across the business. Drivers see assigned shipments only. Platform support inspections are logged.
 
@@ -33,7 +33,7 @@ Owners can edit their workspace profile and manage plans on the dashboard. Super
 
 Plan switches start a new monthly term immediately. Existing open invoices are replaced and prior payments are not credited. Manual TZS confirmation remains in Billing Admin. Enterprise requires an issued quote. Suspended workspaces retain subscription terms and require explicit reactivation. Deletion requires the exact name and acknowledgment. It removes the workspace and operating data while keeping invoices and audit history. The main platform workspace cannot be suspended or deleted.
 
-Apply migrations through 0005_account_profile.sql in order. Run node tests/warehouse.mjs, node tests/render.cjs and node tests/labels.cjs against the isolated fixtures before release.
+Apply migrations 0000 through 0009 in order. For the linked Neon branch, run npm run neon:migrate. Run node tests/warehouse.mjs, node tests/render.cjs and node tests/labels.cjs against isolated fixtures before release.
 
 ## Customer documents and scans
 
@@ -63,9 +63,11 @@ The isolated test suite uses a disposable in-memory database and synthetic gatew
 
 ## Email accounts
 
-Open /login for the local sign-in form. Hosting must allow anonymous page visits for users without a ChatGPT account. The API still requires a valid session or a trusted gateway identity for warehouse records. Never forward untrusted identity headers. The platform owner continues to use gateway sign-in. Email users have 12-hour sessions. Sign out ends the session, and resetting a password invalidates every previous email session.
+Open /login for the local sign-in form. Email and password sessions use Neon Auth. The API verifies Neon Auth tokens and maps approved identities to warehouse records. The platform owner can continue to use the trusted gateway sign-in. Never forward untrusted identity headers.
 
-Registration and recovery require a one-time code. Super Admin → Sign-in requests shows pending requests for 24 hours. Independently verify control of the requested mailbox before issuing any code. Deliver it privately to the verified address. Replacement invalidates the old code. Codes expire after 15 minutes. For automatic email delivery configure RESEND_API_KEY as a secret and AUTH_FROM_EMAIL as a verified sender, then redeploy. These settings are optional. Without them use the manual process. Staff must use their invitation email. A new Company or Agent starts the existing invoiced plan on activation. Use the existing account email to preserve memberships.
+New registrations require a one-time code from Super Admin → Sign-in requests. Independently verify control of the requested mailbox before issuing a code, then deliver it privately to that address. Replacement invalidates the old code and codes expire after 15 minutes. Staff must use their invitation email. A new Company or Agent starts the existing invoiced plan on activation. Existing accounts preserve memberships when first migrated with their previous warehouse password.
+
+Neon Auth handles password reset links and email sessions. The shared email provider is for development and testing; configure a custom SMTP provider on the production Neon Auth branch before relying on password recovery. The two platform administrator Neon Auth IDs are stored in migration 0009.
 
 Run node tests/access.mjs to test the Worker and database locally. Run node tests/warehouse.mjs for the account, email transport simulation, dashboard and isolation checks.
 

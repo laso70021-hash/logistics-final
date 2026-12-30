@@ -1,12 +1,12 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),ts=require('typescript'),React=require('react'),sharp=require('sharp')
 const render=require('react-dom/server').renderToStaticMarkup
 function load(name){
- const s=fs.readFileSync(name,'utf8').replace('export default function App','export {Paper,pdfBytes}; function App')
+ const s=fs.readFileSync(name,'utf8').replace('(import.meta as any).env?.VITE_NEON_AUTH_URL','""').replace('export default function App','export {Paper,pdfBytes}; function App')
  const code=ts.transpileModule(s,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
  const out={};new Function('exports','require',code)(out,n=>n==='./plans'?load('app/plans.ts'):require(n));return out
 }
 const {Paper,pdfBytes}=load('app/page.tsx'),{designs,papers}=load('app/plans.ts')
-const dir=process.argv[2]||fs.mkdtempSync('/tmp/warehouse-print-')
+const dir=process.argv[2]||fs.mkdtempSync(path.join(require('node:os').tmpdir(),'warehouse-print-'))
 fs.mkdirSync(dir,{recursive:true})
 async function run(){
  const png=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="90"><path d="M10 15H90L59 45H10Z" fill="#007ab2"/><path d="M11 50H60L35 75H11Z" fill="#2c395b"/><text x="95" y="60" font-family="sans-serif" font-weight="bold" font-size="37" fill="#203962">KIFAA</text></svg>')).png().toBuffer()

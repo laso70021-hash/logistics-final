@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { connectNeon } from "./db";
 import { validLayout, plans, permissions, papers, designs, totals, hasPage } from "../../plans";
 import { authenticate } from "./auth";
 const reply = (data, status = 200) =>
@@ -23,9 +24,18 @@ function next(t) {
   return d.getTime();
 }
 async function handle(req: Request) {
-  const db = (env as any).DB,
-    s = (sql, ...args) =>
-      args.length ? db.prepare(sql).bind(...args) : db.prepare(sql);
+  const neonUrl = (env as any).DATABASE_URL;
+  if (!neonUrl) return handleWithDb(req, (env as any).DB);
+  const db = await connectNeon(neonUrl);
+  try {
+    return await handleWithDb(req, db);
+  } finally {
+    await db.close();
+  }
+}
+async function handleWithDb(req: Request, db: any) {
+  const s = (sql, ...args) =>
+    args.length ? db.prepare(sql).bind(...args) : db.prepare(sql);
   const one = (sql, ...args) => s(sql, ...args).first(),
     all = async (sql, ...args) => (await s(sql, ...args).all()).results;
   const t = Date.now(),
@@ -62,12 +72,14 @@ async function handle(req: Request) {
     !(await one("SELECT id FROM firms WHERE id='main'"))
   )
     await make("main", "Swahivo").run();
+  if(identity.platformAdmin && !(await one("SELECT id FROM firms WHERE id='main'")))
+    await make("main", "Swahivo").run();
   const selectedRole = req.headers.get("X-Workspace-Role");
-  const platformAdmin = identity.kind==="Gateway" && !!(await one(
+  const platformAdmin = identity.platformAdmin === true || (identity.kind==="Gateway" && !!(await one(
     "SELECT id FROM firms WHERE id='main' AND owner=?",
     uid,
-  ));
-  const platformOwner=platformAdmin && !selectedRole;
+  )));
+  const platformOwner = !selectedRole && platformAdmin;
   const firm = write ? body.firm : new URL(req.url).searchParams.get("firm");
   const admin=platformOwner && (!firm || firm==="main" || ["AdminEditAccount","AdminDeleteAccount","AdminSubscribe","AdminRequest","State"].includes(requested));
   if (selectedRole) {
@@ -99,6 +111,7 @@ async function handle(req: Request) {
     return reply(safe);
   }
   if (action === "Create") {
+    if(!admin)return deny();
     const name = String(body.name || "").trim();
     if (!name || name.length > 60) return fail("Enter a business name.");
     const key = crypto.randomUUID();
@@ -261,13 +274,13 @@ async function handle(req: Request) {
     return reply({a,b,route,position:d.gps||null});
   }
   // A business is visible as a provider only to its members and linked customers.
-  const linkedProviders = `SELECT f.id,f.name FROM firms f WHERE f.state='Active' AND (
+  const linkedProviders = `SELECT f.id,f.name FROM firms f WHERE f.state='Active' AND (f.activation_until_ms IS NULL OR f.activation_until_ms>?) AND (
     f.owner=? OR EXISTS(SELECT 1 FROM staff m WHERE m.firm=f.id AND m.uid=?)
     OR (f.id='main' AND EXISTS(SELECT 1 FROM parcels WHERE json_extract(detail,'$.client')=?))
     OR EXISTS(SELECT 1 FROM stock p WHERE p.firm=f.id AND json_extract(p.detail,'$.client')=?)
     OR EXISTS(SELECT 1 FROM operations r WHERE r.firm=f.id AND r.actor=? AND r.kind IN ('Support','Pickup','Delivery','Storage'))
   )`;
-  const links=[uid,uid,email,email,email];
+  const links=[t,uid,uid,email,email,email];
   if (action === "Service") {
     const company=await one(linkedProviders+" AND f.id=?",...links,firm);
     if(!company)return deny();
@@ -284,15 +297,22 @@ async function handle(req: Request) {
   }
   if (!firm && !write) {
     const accounts = await all(
-      "SELECT f.id,f.name,f.kind,CASE WHEN f.owner=? THEN 'Owner' ELSE m.role END role FROM firms f LEFT JOIN staff m ON m.firm=f.id AND m.uid=? WHERE (f.owner=? OR m.uid=?) AND state='Active' ORDER BY (f.id='main' AND f.owner=?) DESC, (f.owner=?) DESC,f.created,f.id",
+      "SELECT f.id,f.name,f.kind,CASE WHEN f.owner=? OR (? AND f.id='main') THEN 'Owner' ELSE m.role END role FROM firms f LEFT JOIN staff m ON m.firm=f.id AND m.uid=? WHERE (f.owner=? OR m.uid=? OR (? AND f.id='main')) AND state='Active' AND (f.activation_until_ms IS NULL OR f.activation_until_ms>?) ORDER BY (f.id='main' AND (f.owner=? OR ?)) DESC, (f.owner=?) DESC,f.created,f.id",
+      uid,
+      admin,
       uid,
       uid,
       uid,
-      uid,uid,uid,
+      admin,
+      t,
+      uid,
+      admin,
+      uid,
     );
     const invites = await all(
-      "SELECT f.id,f.name,m.role FROM staff m JOIN firms f ON f.id=m.firm WHERE m.email=? AND m.uid IS NULL AND f.state='Active'",
+      "SELECT f.id,f.name,m.role FROM staff m JOIN firms f ON f.id=m.firm WHERE m.email=? AND m.uid IS NULL AND f.state='Active' AND (f.activation_until_ms IS NULL OR f.activation_until_ms>?)",
       email,
+      t,
     );
     const providers = await all(linkedProviders+" ORDER BY f.name",...links);
     const mine = await all(
@@ -304,6 +324,8 @@ async function handle(req: Request) {
       "SELECT id,firm,kind,status,detail,created FROM operations WHERE actor=? AND firm IN (SELECT id FROM firms WHERE state='Active') AND kind IN ('Support','Pickup','Delivery','Storage') ORDER BY created DESC",
       email,
     );
+    const providerRequest=await one("SELECT kind,name,plan,provider_firm,created,expires,code FROM login_requests WHERE email=? AND purpose='provider'",email);
+    const providerAccounts=await all("SELECT id,name,kind,plan,activation_until_ms FROM firms WHERE owner=? AND activation_until_ms IS NOT NULL ORDER BY created DESC",uid);
     return reply({
 
       accounts,
@@ -313,6 +335,13 @@ async function handle(req: Request) {
       admin,
       providers,
       requests,
+      providerApplication:providerRequest?{
+        kind:providerRequest.kind,name:providerRequest.name,plan:providerRequest.plan,
+        providerFirm:providerRequest.provider_firm,created:providerRequest.created,
+        expires:providerRequest.expires,
+        status:!providerRequest.code?"pending":providerRequest.expires>t?"issued":"expired",
+      }:null,
+      providerAccounts:providerAccounts.map(a=>({id:a.id,name:a.name,kind:a.kind,plan:a.plan,activationUntil:a.activation_until_ms,active:a.activation_until_ms>t})),
       mine: mine.map((p) => {
         let d = JSON.parse(p.detail);
         return {
@@ -374,11 +403,11 @@ async function handle(req: Request) {
     return r.meta.changes ? ok() : fail("Quote no longer pending.");
   }
   const f = await one("SELECT * FROM firms WHERE id=?", firm || "");
-  if (!f || (f.state === "Suspended" && !elevated)) return deny();
+  if (!f || (f.state === "Suspended" && !elevated) || (f.activation_until_ms && f.activation_until_ms<=t && !admin)) return deny();
   if (elevated && body.revision !== f.revision)
     return fail("Account changed. Reopen the account to review its current details.");
   const ownsWorkspace = f.owner === uid,
-    owner = ownsWorkspace && (!selectedRole || selectedRole==="Owner"),
+    owner = (ownsWorkspace || (admin && firm==="main")) && (!selectedRole || selectedRole==="Owner"),
     me = selectedRole || (owner || elevated
       ? "Owner"
       : (await one("SELECT role FROM staff WHERE firm=? AND uid=?", firm, uid))
@@ -839,7 +868,7 @@ async function handle(req: Request) {
     });
     const directory = admin
       ? await all(
-          "SELECT f.id,f.name,f.contact,f.kind,f.state,f.plan,f.until_ms,f.revision,f.profile,q.price,q.seats quotedSeats,q.cap quotedCap,q.firm quoteRequested,(SELECT count(*) FROM stock WHERE firm=f.id AND created>=?) monthly,1+(SELECT count(*) FROM staff WHERE firm=f.id) seats,CASE WHEN f.id='main' THEN (SELECT count(*) FROM parcels) ELSE (SELECT count(*) FROM stock WHERE firm=f.id) END volume FROM firms f LEFT JOIN quotes q ON q.firm=f.id ORDER BY f.created DESC",month,
+      "SELECT f.id,f.name,f.contact,f.kind,f.state,f.plan,f.until_ms,f.activation_until_ms,f.revision,f.profile,q.price,q.seats quotedSeats,q.cap quotedCap,q.firm quoteRequested,(SELECT count(*) FROM stock WHERE firm=f.id AND created>=?) monthly,1+(SELECT count(*) FROM staff WHERE firm=f.id) seats,CASE WHEN f.id='main' THEN (SELECT count(*) FROM parcels) ELSE (SELECT count(*) FROM stock WHERE firm=f.id) END volume FROM firms f LEFT JOIN quotes q ON q.firm=f.id ORDER BY f.created DESC",month,
         )
       : [];
     return reply({
@@ -881,6 +910,7 @@ async function handle(req: Request) {
       profile: owner ? profile : undefined,
       accountRevision: owner ? f.revision : undefined,
       until: f.until_ms,
+      activationUntil:f.activation_until_ms,
       renew: f.renew,
       members: can("Team")
         ? members.map(({ email, role, uid }, i) => ({
@@ -1011,6 +1041,7 @@ async function handle(req: Request) {
     return result[0].meta.changes ? ok() : fail("Account changed. Reopen the form.");
   }
   if (action === "Subscribe" && (owner || elevated)) {
+    if(f.activation_until_ms&&!admin)return fail("This provider plan is covered for one year. Request any change or renewal from the customer dashboard.",409);
     if (
       !Object.hasOwn(plans, plan) ||
       !terms(plan)?.price ||
