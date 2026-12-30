@@ -1,9 +1,9 @@
 const requireHere=require('module').createRequire(process.cwd()+'/package.json'),ts=requireHere('typescript'),react=requireHere('react'),render=requireHere('react-dom/server').renderToStaticMarkup,fs=require('fs'),assert=require('assert')
 function load(path){
-let source=fs.readFileSync(path,'utf8').replace('(import.meta as any).env?.VITE_NEON_AUTH_URL','""').replace('export default function App','export {sampleStore,previewRoles,DemoAccounts,Workspace,Paper,DocumentCenter,ScanLog,Portal,WebsiteEditor,websiteDraft};function App')
+let source=fs.readFileSync(path,'utf8').replace('(import.meta as any).env?.VITE_NEON_AUTH_URL','""').replace('export default function App','export {AdminPreview,sampleStore,previewRoles,DemoAccounts,Workspace,Paper,DocumentCenter,ScanLog,Portal,WebsiteEditor,websiteDraft};function App')
 let code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
 let out={};new Function('exports','require',code)(out,p=>p==='./plans'?load('app/plans.ts'):p==='react'?{...react,useState:v=>[idx in values?values[idx++]:more(v),()=>{}]}:requireHere(p));return out}
-let idx,values;function more(v){idx++;return v}
+let idx,values;function more(v){idx++;return typeof v==="function"?v():v}
 let {Workspace,Paper,DocumentCenter,ScanLog,Portal}=load('app/page.tsx')
 let account={email:'a@example.com',me:'Owner',admin:true,effective:'Agent',members:[],audit:[],quotes:[],queue:[],bills:[],used:0,cap:30,limit:3,until:Date.now(),name:'Warehouse'}
 let data=[{id:'PKG-1001',customer:'Test',status:'In storage',spot:'R01-B01',history:'[]',created:Date.now(),weight:5}]
@@ -135,7 +135,13 @@ console.log("Customer dashboard chooser and settings verified")
  const {sampleStore,previewRoles,DemoAccounts}=load("app/page.tsx")
  idx=0;values=[]
  const picker=render(react.createElement(DemoAccounts,{guest:true}))
- assert(!picker.includes("Super Admin"))
+ assert(picker.includes("Super Admin")&&picker.includes("Isolated platform demo"))
+ idx=0;values=[]
+ const demo=render(react.createElement(load("app/page.tsx").AdminPreview))
+ assert(demo.includes("Super Admin Dashboard")&&demo.includes("Confirm demo payment")&&demo.includes("Demo only"))
+ assert(!demo.includes("Website editor")&&!demo.includes("Switch role"))
+ assert.throws(()=>sampleStore("Company")("main",{action:"Inspect"}))
+ console.log("Isolated admin preview passed")
  assert.equal(previewRoles.length,14)
  for(const role of previewRoles){
    assert(picker.includes('>'+role+'<'))

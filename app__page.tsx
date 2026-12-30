@@ -478,6 +478,7 @@ function AccessForm({initial="login",selected=""}){
           try{await (await getAuthClient()).signUp.email({name:email.trim().split("@")[0]||"Warehouse user",email:email.trim().toLowerCase(),password:data.password});}
           catch{throw Error("This account has started moving to Neon Auth. Use Forgot password? to finish the migration.");}
         }
+        clearNeonToken();
         try{await request("",{auth:"migrate",password:data.password});}
         catch(migrationError){if(migrationError.status!==404)throw migrationError;}
         const session=await request();
@@ -503,6 +504,7 @@ function AccessForm({initial="login",selected=""}){
         {problem&&<p role="alert">{problem}</p>}
         <button disabled={busy} className="primary">{busy?"Please wait…":({login:"Sign in",register:"Create customer account",forgot:"Email me a secure link",activate:"Activate and sign in",reset:"Save new password"})[mode]}<ArrowRight size={17}/></button>
       </form>
+      {mode==="login"&&<AdminShortcut/>}
       {mode==="login" && <button type="button" className="guestLaunch" onClick={()=>window.location.assign("/dashboard?preview=all")}><LayoutDashboard size={18}/>Demo Accounts<ArrowRight size={17}/></button>}
       <div className="accessLinks">
         {mode==="login"?<button className="link" onClick={()=>window.location.assign("/signup")}>Create customer account</button>:<button className="link" onClick={()=>window.location.assign("/login")}>Back to sign in</button>}
@@ -562,6 +564,51 @@ function WarehouseLoader() {
   );
 }
 
+function AdminShortcut(){
+ const [available,setAvailable]=state(false);
+ useEffect(()=>{
+  if(guestRole)return;
+  let active=true;
+  request("",{auth:"adminAccess"}).then(r=>{if(active)setAvailable(r.allowed===true)}).catch(()=>{});
+  return ()=>{active=false};
+ },[]);
+ return available?<button className="guestLaunch" type="button" onClick={()=>window.location.assign("/dashboard")}><LayoutDashboard/>Open Super Admin dashboard</button>:null;
+}
+function AdminPreview(){
+ const [directory,save]=state(()=>["Kibo Freight","Bahari Cargo","Amani Express","Mji Logistics","Coast Transit","Kijani Freight","Lake Transport","Moshi Supplies"].map((name,i)=>({
+ id:"sample-"+i,name,kind:i%3?"Company":"Agent",seats:i+2,plan:["Agent","Starter","Business","Professional"][i%4],state:i===3?"Suspended":"Active",created:Date.now()-i*86400000,until_ms:Date.now()+2592000000
+ })));
+ const [days,period]=state(7),[selected,select]=state(""),[menu,toggle]=state(false);
+ const target=directory.find(a=>a.id===selected);
+ const [queue,update]=state(()=>directory.map((a,i)=>({id:a.id,name:a.name,amount:plans[a.plan].price,paid:i%3!==0,created:a.created})));
+ const jump=id=>{toggle(false);document.getElementById(id)?.scrollIntoView({block:"start"})};
+ const exit=()=>window.location.replace("/dashboard?preview=all");
+ const entries=directory.map(a=>({key:a.id,status:a.state,fields:[a.name,a.kind,a.plan,a.seats,a.state],action:<button onClick={()=>select(a.id)}>Manage</button>}));
+ const bills=queue.map(a=>({key:a.id,status:a.paid?"Paid":"Due",fields:[a.name,compactNum(a.amount),a.paid?"Paid":"Due"],action:a.paid?<CheckCircle/>:<button onClick={()=>update(items=>items.map(b=>a.id===b.id?{...b,paid:true}:b))}>Confirm demo payment</button>}));
+ return <><aside className={"nav25 "+(menu?"open":"")}><div className="brand"><Brand/></div>
+ <button className="active" onClick={()=>jump("overview27")}><LayoutDashboard/>Dashboard</button><h6>Platform demo</h6>
+ <button onClick={()=>jump("directory25")}><Building2/>Businesses</button><button onClick={()=>jump("billing27")}><CreditCard/>Subscriptions</button>
+ <button onClick={exit}><ArrowRight/>Exit demo</button></aside>
+ {menu&&<div className="shade" onClick={()=>toggle(false)}/>}
+ <main className="ui25" id="overview27"><header>
+ <button className="mobile" aria-label="Open navigation" onClick={()=>toggle(true)}><Menu/></button>
+ <div className="headingTitle25"><h1>Super Admin Dashboard</h1><small>Swahivo · Demo workspace</small></div>
+ <button className="profile" onClick={exit}><span className="avatar">SA</span><span>Exit demo</span></button>
+ </header><article>
+ <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:14}}><strong>Demo only</strong><span>Sample records reset on exit.</span><select aria-label="Reporting period" value={days} onChange={e=>period(+e.target.value)}><option value={7}>7 days</option><option value={30}>30 days</option></select><button onClick={exit}>Exit demo</button></div>
+ <Summary25 role="Super Admin" data={[]} account={{directory,queue}} firm="" preview days={days} go={i=>jump(i===11?"billing27":"directory25")} adminView={a=>select(a.id)} view={a=>select(a.id)}/>
+ <h2 id="directory25">Companies & individual agents</h2>
+ <Register25 title="Businesses" headers={["Business","Type","Plan","Users","Status"]} entries={entries}/>
+ <h2 id="billing27">Subscription invoices</h2>
+ <Register25 title="Invoices" headers={["Business","Amount (TZS)","Status"]} entries={bills}/>
+ {target&&<div className="overlay"><section className="pad" role="dialog" aria-label="Manage demo business">
+ <form onSubmit={e=>{e.preventDefault();const values=new FormData(e.currentTarget);save(list=>list.map(a=>a.id===target.id?{...a,plan:String(values.get("plan")),state:String(values.get("status"))}:a));select("")}}>
+ <h3>{target.name}</h3><label>Plan<select name="plan" defaultValue={target.plan}>{["Agent","Starter","Business","Professional"].map(n=><option key={n}>{n}</option>)}</select></label>
+ <label>Status<select name="status" defaultValue={target.state}><option>Active</option><option>Suspended</option></select></label>
+ <button className="primary">Save demo changes</button><button type="button" onClick={()=>select("")}>Cancel</button></form></section></div>}
+ </article></main></>
+}
+
 function DemoAccounts({guest=false}){
   function launch(role){
     window.location.assign("/dashboard?preview="+encodeURIComponent(role)+(guest?"":"&returnAdmin=1"));
@@ -570,7 +617,7 @@ function DemoAccounts({guest=false}){
     <h1>Demo accounts</h1>{guest?<><p>Try shipments, bin assignments and role permissions with fictional data. Exiting or refreshing resets your demo.</p><button onClick={()=>window.location.assign("/login")}>Back to sign in</button></>:<>
     <p>Explore each dashboard with sample data. Exiting or refreshing resets the demo. Use fictional information only.</p>
     <button onClick={()=>window.location.assign("/dashboard")}>Return to Super Admin</button></>}
-    <div className="roleGrid">{previewRoles.map(role=>
+    <div className="roleGrid"><button onClick={()=>launch("Super Admin")}><b>Super Admin</b><small>Isolated platform demo</small></button>{previewRoles.map(role=>
       <button key={role} onClick={()=>launch(role)}><b>{role}</b><small>{role==="Customer"?"Track DEMO-1001":role==="Agent"?"Demo agency":role==="Company"?"Demo company owner":"Demo company staff"}</small></button>)}</div>
   </section>
 }
@@ -599,6 +646,7 @@ export function WarehouseApp() {
       const v = await request();
       if(ticket!==sequence.current)return;
       const fresh=current.current.email!==v.email;
+      showLogin(false);
       const destination=landing(v,fresh?"":next||current.current.firm);
       if(fresh || destination.firm!==current.current.firm){
         roleSelections.clear();
@@ -627,7 +675,7 @@ export function WarehouseApp() {
     window.addEventListener("pageshow",restore);
     return ()=>window.removeEventListener("pageshow",restore);
   }, []);
-  if(session?.preview && guestRole==="all")return <DemoAccounts guest/>;
+  if(session?.preview && guestRole==="all")return previewParam==="Super Admin"?<AdminPreview/>:<DemoAccounts guest/>;
   if(needsLogin)return <AccessForm/>;
   if(!session && !message)return <WarehouseLoader/>;
   if(session?.admin && new URLSearchParams(location.search).has("demo"))return <DemoAccounts/>;
@@ -1936,7 +1984,8 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
 
 
         {session.admin && <button onClick={()=>window.location.assign("/dashboard?demo=1")}><Users/>Demo accounts</button>}
-        {line(dashboard,LayoutDashboard,"Dashboard")}
+        {line(dashboard,LayoutDashboard,account.admin?"Super Admin Dashboard":"Dashboard")}
+        {session.admin&&!account.admin&&session.accounts.some(a=>a.id==="main")&&<button onClick={()=>firm==="main"?switchRole(""):load("main")}><LayoutDashboard/>Super Admin Dashboard</button>}
         <h6>{activeRole==="Super Admin"?"Platform":"Workspace"}</h6>
         {primary26.filter(i=>links.includes(i)&&i!==dashboard && (i!==28 || account.canPaper)).map(i=>i===16?<div key={i} className="fleetNav25">{["Fleet","Drivers","Trailers"].map((m,k)=>{const Icon=[Truck,Users,Container25][k];return <button key={m} className={page===16&&m===fleetMode?"active":""} onClick={()=>{route(16);setFleetMode(m)}}><Icon/>{m}</button>})}</div>:line(i,icons[i],navName(i)))}
         <details className="more26" open={page!==dashboard&&!primary26.includes(page)&&![22,23].includes(page)}>
@@ -4244,6 +4293,7 @@ function Portal({ session, back, load, enter }) {
     <aside className={drawer?"nav25 open":"nav25"}>
       <div className="brand"><Brand light/></div>
       <DemoReturn session={session}/>
+      {session.admin&&session.accounts.some(a=>a.id==="main")&&<button onClick={()=>enter("main")}><LayoutDashboard/>Super Admin Dashboard</button>}
       {["Customer dashboard","My shipments","Settings","Service requests"].map((name,i)=><button key={name} className={panel===i?"active":""} onClick={()=>{selectPanel(i);showDrawer(false)}}>{i===0?<LayoutDashboard/>:i===1?<Package/>:i===2?<Settings2/>:<Truck/>}{name}</button>)}
       <button onClick={()=>{showDrawer(false);selectPanel(4)}}><UserRoundCog/>Dashboard view</button>
       {session.preview?<button onClick={()=>window.location.assign("/login")}><ArrowRight/>Back to sign in</button>:<button onClick={signOut}><ArrowRight/>Sign out</button>}

@@ -75,6 +75,7 @@ export async function authenticate(req:Request,db:any,body:any,ownerEmail:string
   if(req.method!=="POST" || (req.headers.has("origin") && req.headers.get("origin")!==new URL(req.url).origin))return error("Request rejected.",403);
   const {auth,password}=body;
 
+  if(auth==="adminAccess")return send({allowed:current?.platformAdmin===true});
   if(auth==="demo"){
     if(gateway?.kind!=="Gateway"||!await hostAdmin()||!demoRoles.includes(body.role))return error("Administrator access required.",403);
     const company=scope+"-office";
