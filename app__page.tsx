@@ -347,8 +347,8 @@ async function signOut(){
   }catch{alert("Unable to sign out. Please try again.")}
 }
 const websiteText={
-  heading:["Homepage headline","Every shipment in sight."],
-  intro:["Homepage introduction","Manage warehouse space, assign drivers and track deliveries from pickup to proof of delivery."],
+  heading:["Homepage headline","See every package from receiving to delivery."],
+  intro:["Homepage introduction","Manage warehouse storage, team handoffs, dispatch and delivery records in one workspace."],
   features:["Product headline","One workspace for every handoff."],
   pricing:["Pricing headline","Choose the right fit for your team."],
   support:["Help headline","How can we help?"],
@@ -5301,6 +5301,80 @@ const services=[
   [ReceiptText,"Documents","Create branded receipts, delivery notes and invoices using your workspace details."],
   [ChartColumn,"Reports","Review warehouse capacity, shipment activity and pending work before the next shift."]
 ] as const;
+const landingBenefits=[
+  ["01","Know where each package belongs","Use a floor map, racks and bins to assign storage and spot available space."],
+  ["02","Keep each handoff in the record","Scan QR labels and follow package history from receiving through pickup and delivery proof."],
+  ["03","Give each person the right view","Invite staff by role and let customers see shipments linked to their account."],
+  ["04","Connect dispatch to delivery","Assign a driver, review the route and record delivery proof. Live GPS tracking is available on Professional and Enterprise."]
+];
+const landingSteps=[
+  ["01","Receive","Create the shipment record, capture its details and print a QR label."],
+  ["02","Store and prepare","Assign a rack or bin, record checks and move the package through its next step."],
+  ["03","Dispatch and confirm","Assign a driver, follow the route and record delivery proof when the package arrives."]
+];
+const landingFaq=[
+  ["Can I use Swahivo as a customer?","Yes. Customer accounts are free. Sign in with the email linked to your shipment to see your package history."],
+  ["What can a warehouse team manage?","Teams can set up floors, racks and bins, receive packages, record inspections, scan labels, pick orders and prepare dispatch."],
+  ["How does customer tracking work?","Customers sign in with the email linked to a package. A route or device location appears when the business has shared it."],
+  ["Can I invite staff and control access?","Owners and managers can invite staff by email and assign roles for warehouse, dispatch, finance and other work."],
+  ["Which plans include live GPS tracking?","Live GPS tracking is available on Professional and Enterprise. The tracking page must stay open on the device sharing its location."],
+  ["What is included in the Free plan?","The Free plan is for Agents. It includes one user and up to three shipments each month. Customer accounts are free as well."]
+];
+function TaglineReveal(){
+  const text="Your warehouse and delivery team, working from the same record.";
+  useEffect(()=>{
+    const words=Array.from(document.querySelectorAll<HTMLElement>(".landingWord"));
+    if(!words.length)return;
+    const reveal=()=>words.forEach(word=>word.classList.add("isVisible"));
+    if(!("IntersectionObserver" in window)||window.matchMedia("(prefers-reduced-motion: reduce)").matches){reveal();return}
+    const observer=new IntersectionObserver(entries=>{
+      for(const entry of entries)if(entry.isIntersecting){entry.target.classList.add("isVisible");observer.unobserve(entry.target)}
+    },{threshold:.55,rootMargin:"0px 0px -12% 0px"});
+    words.forEach(word=>observer.observe(word));
+    return ()=>observer.disconnect();
+  },[]);
+  return <section className="landingTagline" aria-labelledby="landingTaglineTitle">
+    <p className="landingEyebrow">A clearer handoff</p>
+    <h2 id="landingTaglineTitle"><span aria-hidden="true">{text.split(" ").map((word,index)=><span className="landingWord" data-word={word} style={{transitionDelay:`${index*42}ms`}} key={index}>{word}</span>)}</span><span className="siteSrOnly">{text}</span></h2>
+  </section>
+}
+function HomeLanding(){
+  useEffect(()=>{
+    const sections=Array.from(document.querySelectorAll<HTMLElement>(".landingReveal"));
+    if(!sections.length)return;
+    if(!("IntersectionObserver" in window)||window.matchMedia("(prefers-reduced-motion: reduce)").matches){sections.forEach(section=>section.classList.add("isVisible"));return}
+    const observer=new IntersectionObserver(entries=>{
+      for(const entry of entries)if(entry.isIntersecting){entry.target.classList.add("isVisible");observer.unobserve(entry.target)}
+    },{threshold:.14,rootMargin:"0px 0px -8% 0px"});
+    sections.forEach(section=>observer.observe(section));
+    return ()=>observer.disconnect();
+  },[]);
+  return <div className="landingHome">
+    <section className="landingProof" aria-label="Swahivo workflow">
+      {["Receive","Store","Dispatch","Deliver"].map((step,index)=><div key={step}><span>0{index+1}</span><strong>{step}</strong></div>)}
+      <p>One shared record from the warehouse floor to the customer portal.</p>
+    </section>
+    <TaglineReveal/>
+    <section className="landingSection landingBenefits landingReveal" aria-labelledby="landingBenefitsTitle">
+      <div className="landingSectionHead"><p className="landingEyebrow">The workspace</p><h2 id="landingBenefitsTitle">Keep the whole operation in view.</h2><p>Bring package records, storage, team access and delivery updates into one working space.</p></div>
+      <div className="landingBenefitGrid">{landingBenefits.map(([number,title,detail])=><article className="landingBenefit" key={number}><span className="landingNumber">{number}</span><h3>{title}</h3><p>{detail}</p></article>)}</div>
+    </section>
+    <section className="landingShowcase landingReveal" aria-labelledby="landingShowcaseTitle">
+      <div className="landingShowcaseCopy"><p className="landingEyebrow">A connected warehouse</p><h2 id="landingShowcaseTitle">Make the next step clear.</h2><p>Give staff a shared view of receiving, storage and loading areas. Keep package status and location together as work moves through the warehouse.</p><a className="webTextLink" href="/product">Explore the workspace <ArrowRight aria-hidden="true"/></a></div>
+      <figure className="landingWarehouseFigure"><img src="/floor.webp" alt="Overhead view of a warehouse with package storage, work areas and a loading bay."/><figcaption><span>Warehouse map</span><span>Storage locations and loading areas</span></figcaption></figure>
+    </section>
+    <section className="landingSection landingStepsSection landingReveal" aria-labelledby="landingStepsTitle">
+      <div className="landingSectionHead"><p className="landingEyebrow">How it works</p><h2 id="landingStepsTitle">From receiving to proof of delivery.</h2><p>Each step adds to the same package record.</p></div>
+      <ol className="landingSteps">{landingSteps.map(([number,title,detail])=><li key={number}><span className="landingNumber">{number}</span><h3>{title}</h3><p>{detail}</p></li>)}</ol>
+    </section>
+    <section className="landingFreePlan landingReveal" aria-labelledby="landingFreeTitle"><div><p className="landingEyebrow">Start with the basics</p><h2 id="landingFreeTitle">Try the Free plan as an Agent.</h2><p>It includes one user and up to three shipments each month. Customer accounts are free.</p></div><a className="webTextLink" href="/pricing">Compare plans <ArrowRight aria-hidden="true"/></a></section>
+    <section className="landingSection landingFaqSection landingReveal" aria-labelledby="landingFaqTitle">
+      <div className="landingSectionHead"><p className="landingEyebrow">Questions</p><h2 id="landingFaqTitle">A few useful details.</h2></div>
+      <div className="landingFaq">{landingFaq.map(([question,answer])=><details key={question}><summary>{question}<span aria-hidden="true"/></summary><p>{answer}</p></details>)}</div>
+    </section>
+    <section className="landingCta landingReveal" aria-labelledby="landingCtaTitle"><p className="landingEyebrow">One place for the next handoff</p><h2 id="landingCtaTitle">Bring your operation together.</h2><a className="webBtn" href="/signup">Create your account</a><p>Customer accounts are free. Agent and Company access can be requested from your dashboard.</p></section>
+  </div>
+}
 function SitePrices(){
   const [tier,set]=state(0);
   return <>
@@ -5336,34 +5410,42 @@ function SiteHelp({site}){
 export function Website({page="home"}){
   const site=useWebsite(),[menu,toggle]=state(false);
   const home=page==="home",product=page==="product";
+  const current=home?"/":"/"+page;
   return <div className={"webSite "+(home?"homeWeb":"subWeb")}>
-    <div className="webTop">
-      <nav className="webNav">
+    <a className="siteSkip" href="#site-main">Skip to content</a>
+    <header className="webTop">
+      <nav className="webNav" aria-label="Main navigation">
         <a href="/" aria-label="Swahivo home"><img src={mark(site,"darkLogo")} className="siteMark" alt="Swahivo"/></a>
-        <div className={menu?"webMenu opened":"webMenu"} id="webNavigation">{siteNav.map(([name,url])=><a key={url} aria-current={(home?"/":"/"+page)===url?"page":undefined} href={url}>{name}</a>)}</div>
-        <div className="webActions"><a href="/login">Log in</a><a className="webBtn" href="/signup">Sign up <ArrowUpRight/></a>
-          <button aria-label={menu?"Close menu":"Open menu"} aria-expanded={menu} aria-controls="webNavigation" onClick={()=>toggle(!menu)}>{menu?<X/>:<Menu/>}</button>
+        <div className={menu?"webMenu opened":"webMenu"} id="webNavigation">{siteNav.map(([name,url])=><a key={url} aria-current={current===url?"page":undefined} href={url} onClick={()=>toggle(false)}>{name}</a>)}</div>
+        <div className="webActions"><a className="webLogin" href="/login">Log in</a><a className="webBtn webNavCta" href="/signup">Create your account</a>
+          <button className={menu?"webMenuToggle opened":"webMenuToggle"} aria-label={menu?"Close menu":"Open menu"} aria-expanded={menu} aria-controls="webNavigation" onClick={()=>toggle(!menu)}><span/><span/></button>
         </div>
       </nav>
-      {home?<div className="webHero">
-        <a href="/product" className="webPill"><img alt="" src={mark(site,"darkIcon")}/>{site.announcement||"Warehouse & delivery management"}<ArrowRight/></a>
-        <h1>{copy(site,"heading")}</h1><p>{copy(site,"intro")}</p>
-        <div className="webActions"><a className="webBtn" href="/signup">Get started <ArrowUpRight/></a><a className="webBtn ghost" href="/product">Explore product</a></div>
-      </div>:<div className="webTitle"><small>{product?"PLATFORM":page==="pricing"?"ANNUAL PROVIDER PLANS":"HELP CENTER"}</small><h1>{copy(site,product?"features":page==="pricing"?"pricing":"support")}</h1></div>}
-    </div>
-    <div className="webBody">
-      {(home||product)&&<>
-        {home&&<div className="webTitle"><small>THE PLATFORM</small><h2>{copy(site,"features")}</h2></div>}
-        <div className="webFeatures">{services.slice(0,home?3:6).map(([Icon,title,detail])=><div key={title}><Icon/><h3>{title}</h3><p>{detail}</p></div>)}</div>
-        <div className="webEnd"><h2>Find a plan for your operation.</h2><a href="/pricing" className="webBtn">View pricing <ArrowRight/></a></div>
+      {home?<section className="webHero" aria-labelledby="siteHeroTitle">
+        <div className="webHeroCopy"><p className="webPill">{site.announcement||"Warehouse and delivery management"}</p>
+          <h1 id="siteHeroTitle">{copy(site,"heading")}</h1><p className="webHeroIntro">{copy(site,"intro")}</p>
+          <div className="webActions"><a className="webBtn" href="/signup">Create your account</a></div>
+          <p className="webHeroNote">Customer accounts are free. Agents can request the Free plan.</p>
+        </div>
+        <figure className="landingHeroVisual"><img src="/harbor.webp" alt="A freight truck travelling beside port cranes and a cargo ship."/><figcaption className="landingJourney" aria-label="Illustration of a package workflow">
+          <div className="landingJourneyHead"><span>Package journey</span><b>One shared record</b></div>
+          {["Receiving","Storage","Dispatch","Delivery proof"].map((step,index)=><div className="landingJourneyStep" key={step}><span>0{index+1}</span><strong>{step}</strong><i aria-hidden="true"/></div>)}
+        </figcaption></figure>
+      </section>:<div className="webTitle"><small>{product?"Platform":page==="pricing"?"Annual provider plans":"Help center"}</small><h1>{copy(site,product?"features":page==="pricing"?"pricing":"support")}</h1></div>}
+    </header>
+    <main className="webBody" id="site-main" tabIndex={-1}>
+      {home&&<HomeLanding/>}
+      {product&&<>
+        <div className="webFeatures">{services.map(([Icon,title,detail])=><div key={title}><Icon aria-hidden="true"/><h2>{title}</h2><p>{detail}</p></div>)}</div>
+        <div className="webEnd"><h2>Find a plan for your operation.</h2><a href="/pricing" className="webBtn">Compare plans</a></div>
       </>}
       {page==="pricing"&&<SitePrices/>}
       {page==="help"&&<SiteHelp site={site}/>}
-    </div>
-    <div className="webFoot"><div><a href="/"><img src={mark(site,"lightLogo")} className="siteMark" alt="Swahivo"/></a>
-      {siteNav.map(([name,url])=><a key={url} href={url}>{name}</a>)}<a href="/dashboard">Dashboard</a></div>
-      <div><span className="webSignature"><img src={mark(site,"lightIcon")} alt="Swahivo"/>© {new Date().getFullYear()}</span><span>swahivo.com</span></div>
-    </div>
+    </main>
+    <footer className="webFoot"><div className="webFootMain"><a href="/" aria-label="Swahivo home"><img src={mark(site,"lightLogo")} className="siteMark" alt="Swahivo"/></a>
+      <nav aria-label="Footer navigation">{siteNav.map(([name,url])=><a key={url} href={url}>{name}</a>)}<a href="/dashboard">Dashboard</a></nav></div>
+      <div className="webFootFine"><span className="webSignature"><img src={mark(site,"lightIcon")} alt=""/>© {new Date().getFullYear()} Swahivo</span><span>Warehouse and delivery management</span></div>
+    </footer>
   </div>
 }
 export function SignPage({initial}){
