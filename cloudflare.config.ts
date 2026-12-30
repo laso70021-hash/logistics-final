@@ -3,7 +3,8 @@ import { bindings, defineConfig } from "cf/config";
 export default defineConfig({
   worker: {
     name: "swahivo-logistics",
-    domains: ["swahivo.com", "www.swahivo.com"],
+    workersDev: true,
+    previewUrls: true,
     entrypoint: "./worker/index.ts",
     compatibilityDate: "2026-12-30",
     compatibilityFlags: ["nodejs_compat"],
