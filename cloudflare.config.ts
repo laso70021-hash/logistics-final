@@ -11,6 +11,7 @@ export default defineConfig({
       DATABASE_URL: bindings.secret(),
       NEON_AUTH_BASE_URL: bindings.secret(),
       NEON_AUTH_JWKS_URL: bindings.secret(),
+      MAPBOX_PUBLIC_TOKEN: bindings.secret(),
     },
   },
 });
