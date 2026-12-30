@@ -574,6 +574,23 @@ function AdminShortcut(){
  },[]);
  return available?<button className="guestLaunch" type="button" onClick={()=>window.location.assign("/dashboard")}><LayoutDashboard/>Open Super Admin dashboard</button>:null;
 }
+function Welcome32({session={},role,account={},data=[]}:any){
+ const [hour,setHour]=state(()=>new Date().getHours());
+ useEffect(()=>{const timer=setInterval(()=>setHour(new Date().getHours()),60000);return ()=>clearInterval(timer)},[]);
+ const demo=["Chris","Amina","Neema","James","Grace","Isaac","Anna","Ali","Zawadi","David","Rehema","Juma","Mary","Baraka","Eva"];
+ const raw=session.preview?demo[["Super Admin",...previewRoles].indexOf(role)]:
+ (session.firstName||session.displayName||session.name||session.email||"").trim().split(/[ @._+\-]/)[0];
+ const name=raw&&/^\p{L}{2,20}$/u.test(raw)&&!/^(admin|support|info|office|sales|contact|owner|demo|test)$/i.test(raw)?raw[0].toUpperCase()+raw.slice(1):"";
+ const count=(n:number,one:string,many=one+"s")=>n+" "+(n===1?one:many);
+ const status=(v:string)=>data.filter((a:any)=>a.status===v).length;
+ const summary=role==="Super Admin"?count((account.directory||[]).length,"business","businesses")+" · "+(account.queue||[]).filter((a:any)=>!a.paid).length+" awaiting payment":
+ role==="Company Admin"?count((account.members||[]).length,"team member"):
+ role==="Customer Service"?count((account.ops||[]).filter((a:any)=>["Support","Delivery","Storage","Pickup"].includes(a.kind)).length,"service request"):
+ role==="Accountant"?count(data.filter((a:any)=>a.d?.charge).length,"invoice"):
+ /Warehouse|Operator|Viewer/.test(role)?status("In storage")+" in storage · "+status("Awaiting putaway")+" awaiting putaway":
+ count(data.length,role==="Driver"?"assigned shipment":"shipment")+" · "+status("Dispatched")+" in transit";
+ return <div className="headingTitle25" style={{minWidth:0,overflowWrap:"anywhere"}} data-dashboard={role+" Dashboard"}><h1 style={{overflowWrap:"anywhere"}}>Good {hour<12?"morning":hour<18?"afternoon":"evening"}{name?", "+name:""}</h1><small style={{display:"block",whiteSpace:"normal",lineHeight:1.35}}>{summary}</small></div>
+}
 function AdminPreview(){
  const [directory,save]=state(()=>["Kibo Freight","Bahari Cargo","Amani Express","Mji Logistics","Coast Transit","Kijani Freight","Lake Transport","Moshi Supplies"].map((name,i)=>({
  id:"sample-"+i,name,kind:i%3?"Company":"Agent",seats:i+2,plan:["Agent","Starter","Business","Professional"][i%4],state:i===3?"Suspended":"Active",created:Date.now()-i*86400000,until_ms:Date.now()+2592000000
@@ -592,7 +609,7 @@ function AdminPreview(){
  {menu&&<div className="shade" onClick={()=>toggle(false)}/>}
  <main className="ui25" id="overview27"><header>
  <button className="mobile" aria-label="Open navigation" onClick={()=>toggle(true)}><Menu/></button>
- <div className="headingTitle25"><h1>Super Admin Dashboard</h1><small>Swahivo · Demo workspace</small></div>
+ <Welcome32 session={{preview:true}} role="Super Admin" account={{directory,queue}}/>
  <button className="profile" onClick={exit}><span className="avatar">SA</span><span>Exit demo</span></button>
  </header><article>
  <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:14}}><strong>Demo only</strong><span>Sample records reset on exit.</span><select aria-label="Reporting period" value={days} onChange={e=>period(+e.target.value)}><option value={7}>7 days</option><option value={30}>30 days</option></select><button onClick={exit}>Exit demo</button></div>
@@ -2005,14 +2022,11 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
 
       <main className="ui25" data-page={page}>
         <header>
-          <div className="headingTitle25"><h1>{title}</h1><small>{account.name}　 /　{new Date().toLocaleDateString("en-GB",{dateStyle:"long",timeZone:"Africa/Dar_es_Salaam"})}</small></div>
+          {[0,12].includes(page)?<Welcome32 session={session} account={account} data={data} role={page===12?"Super Admin":activeRole==="Owner"?(agent?"Agent":"Company"):activeRole}/>:<div className="headingTitle25"><h1>{title}</h1><small>{account.name}　 /　{new Date().toLocaleDateString("en-GB",{dateStyle:"long",timeZone:"Africa/Dar_es_Salaam"})}</small></div>}
           <button className="mobile" aria-label="Open navigation" onClick={() => toggle(true)}>
             <Menu />
           </button>
-          <div className="headerTitle">
-            <h1>{title}</h1>
-            <small>{account.name} <i>/</i> {new Date().toLocaleDateString("en-GB", { weekday:"long", day:"numeric", month:"long", year:"numeric", timeZone:"Africa/Dar_es_Salaam" })}</small>
-          </div>
+
           <div className="search">
             <Search />
             <input
@@ -4301,10 +4315,10 @@ function Portal({ session, back, load, enter }) {
     {drawer && <div className="shade" onClick={()=>showDrawer(false)}/>}
     <main className="ui25"><article className="portal">
       <div className="title">
-        <button className="mobile" onClick={()=>showDrawer(true)}><Menu/></button><h1>{["Customer Dashboard","My shipments","Settings","Service requests","Dashboard view"][panel]}</h1>
+        <button className="mobile" onClick={()=>showDrawer(true)}><Menu/></button>{panel===0?<Welcome32 session={session} role="Customer" data={session.mine}/>:<h1>{["Customer Dashboard","My shipments","Settings","Service requests","Dashboard view"][panel]}</h1>}
         <button onClick={()=>selectPanel(4)}>Dashboard view</button>
       </div>
-      <p>{session.email}</p>
+      {panel!==0&&<p>{session.email}</p>}
       {panel===4 && <section className="pad rolePicker">
         <h3>My dashboards</h3>
         <div className="roleGrid">

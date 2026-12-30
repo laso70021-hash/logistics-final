@@ -76,7 +76,7 @@ for(const role of Object.keys(workspaces)){
  idx=0;values=[{...account,me,admin,kind:'Company',canPaper:permissions[me].some(a=>['Team','Store','Receive','Dispatch','Finance'].includes(a))},'','',data,null]
  const result=render(react.createElement(Workspace,{session:{accounts:[],invites:[],admin},firm:'main'}))
  const aside=result.split('</aside>')[0]
- assert(result.includes('<h1>'+(role==='Owner'?'Company':role)+' Dashboard</h1>'),role)
+ assert(/<h1[^>]*>Good (morning|afternoon|evening)/.test(result)&&result.includes('data-dashboard="'+(role==='Owner'?'Company':role)+' Dashboard"'),role)
  assert.equal(aside.includes('Billing Admin'),admin,role)
  assert.equal(aside.includes('Users &amp; Permissions'),permissions[me].includes('Team'),role)
  assert.equal(aside.includes('Invoices &amp; Payments'),!admin && (permissions[me].includes('Team')||me==='Accountant'),role)
@@ -93,7 +93,7 @@ module.exports.assertLanding=function(session,account,expected){
   idx=0
   values=account?[account,'','',account.parcels,null]:[]
   const markup=render(react.createElement(account?Workspace:Portal,{session,firm:home.firm}))
-  assert(markup.includes('<h1>'+expected+' Dashboard</h1>'),expected)
+  assert(/<h1[^>]*>Good (morning|afternoon|evening)/.test(markup)&&markup.includes('data-dashboard="'+expected+' Dashboard"'),expected)
   if(!account)assert(!markup.includes('Warehouse Map'))
   if(expected!=='Super Admin')assert(!markup.includes('Billing Admin'))
   if(expected==='Driver')assert(!markup.includes('UNASSIGNED'))
