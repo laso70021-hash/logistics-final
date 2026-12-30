@@ -182,7 +182,7 @@ function sampleStore(role,rich=false){
       const j=i%8,t=created-(i*37%31)*86400000-i*120000;
       const spot=!customer&&me!=="Driver"&&i>=20?base[1+((i-20)*37%95)]:null;
       const status=spot?"In storage":["Dispatched","Delivered","Registered","Packed","Awaiting putaway"][i%5];
-      const det={...d,from:cities[j],to:cities[j+1],vehicle:me==="Driver"?"Van 01":"TRK-"+(105+j),driver:me==="Driver"?email:"driver"+(j+1)+"@example.invalid",charge:150000+j*30000,paid:status==="Delivered",eta:(10+j)+":25 EAT"};
+      const det={...d,from:cities[j],to:cities[j+1],vehicle:me==="Driver"?"Van 01":"TRK-"+(105+j),driver:me==="Driver"?email:"driver"+(j+1)+"@example.invalid",charge:150000+j*30000,paid:status==="Delivered",eta:status==="Delivered"?new Date(t+(i===6?-86400000:86400000)).toISOString().slice(0,10):(10+j)+":25 EAT"};
       const events=[{label:"Registered",actor:name,t},{label:status,actor:name,t:t+60000}];
       const v={...item,id:"SHP-"+(2452+i),customer:names[j],product:["Office supplies","Textiles","Machine parts","Coffee beans","Electronics"][i%5],weight:12+j,created:t,status,spot};
       if(customer)session.mine.push({...v,detail:det,history:events});
@@ -755,10 +755,10 @@ function series25(records,days=7){
  const dates=records.map(x=>Math.floor((Number(x.created)+10800000)/86400000)),today=Math.floor((Date.now()+10800000)/86400000);
  return Array.from({length:7},(_,i)=>dates.filter(t=>t>today-days+Math.floor(days*i/7)&&t<=today-days+Math.floor(days*(i+1)/7)).length)
 }
-function Cards25({items}){
+function Cards25({items,days=7}){
  return <div className="cards25">{items.map(([label,value,Icon,rows=[],action],i)=>{
- const values=series25(rows);
- const inside=<><span>{label}<Icon/></span><strong>{compactNum(value)}</strong><small>{rows.length?<><ArrowUpRight/>{values.reduce((a,b)=>a+b,0)} <em>in the last 7 days</em></>:<em>Current total</em>}</small><Plot25 color={accents[i]} values={values}/></>;
+ const values=series25(rows,days);
+ const inside=<><span>{label}<Icon/></span><strong>{compactNum(value)}</strong><small>{rows.length?<><ArrowUpRight/>{values.reduce((a,b)=>a+b,0)} <em>in the last {days} days</em></>:<em>Current total</em>}</small><Plot25 color={accents[i]} values={values}/></>;
  return action?<button key={label} onClick={action}>{inside}</button>:<div key={label}>{inside}</div>
  })}</div>
 }
@@ -776,6 +776,14 @@ function Summary25({role,data,account={},firm,go,view,preview,area="WH001-F01",a
  const travel=["Company","Agent","Manager","Dispatcher","Driver","Customer"].includes(role);
  const stored=data.filter(p=>locations.includes(p.spot)),pending=data.filter(p=>p.status==="Awaiting putaway"),delivered=data.filter(p=>p.status==="Delivered"),moving=data.filter(p=>p.status==="Dispatched");
  const trip=moving[0]||data.find(p=>(p.d||p.detail)?.from),dest=trip?.d||trip?.detail||{};
+ const arrival=(a)=>{
+ let history=a.history;
+ if(typeof history==="string"){try{history=JSON.parse(history)}catch{return}}
+ if(!Array.isArray(history))return;
+ return history.findLast(e=>/delivered/i.test(e.label))?.t
+ };
+ const timed=delivered.filter(a=>/^\d{4}-\d{2}-\d{2}$/.test((a.d||a.detail)?.eta)&&arrival(a));
+ const onTime=timed.filter(a=>Number(arrival(a))<=Date.parse((a.d||a.detail).eta+"T23:59:59.999+03:00"));
  const m=(k,a,I,i=undefined)=>[k,a.length,I,a,i===undefined?undefined:()=>go(i)];
  const vehicles=operations.filter(o=>o.kind==="Vehicle"&&o.status==="Active"&&o.detail.code!=="TRAILER");
  const capacity=[["Storage bins",locations.length,Boxes,[],()=>go(1)],m("Occupied bins",stored,Warehouse,1),["Empty bins",locations.length-stored.length,Grid2X2,[],()=>go(1)],m("Awaiting putaway",pending,PackageOpen,3)];
@@ -786,7 +794,7 @@ function Summary25({role,data,account={},firm,go,view,preview,area="WH001-F01",a
  support?[m("Total requests",rows,Headphones25,24),...["Open","Approved","Completed"].map((s,i)=>m(s,rows.filter(o=>o.status===s),[Clock3,CheckCircle,Package][i],24))]:
  role==="Warehouse Manager"?capacity:role==="Warehouse Operator"||role==="Operator"?[m("Packages received",data,Package,2),m("Awaiting putaway",pending,Clock3,3),m("Ready for dispatch",data.filter(a=>a.status==="Ready for dispatch"),Boxes,4),m("In storage",stored,Warehouse,1)]:
  role==="Branch Manager"||role==="Viewer"?[m("Total packages",data,Package,2),m("In storage",stored,Warehouse,1),m("In transit",moving,Truck,2),m("Delivered",delivered,CheckCircle,2)]:
- [m(customer?"My shipments":driver?"Assigned trips":role==="Dispatcher"?"Dispatch queue":"Total shipments",data,Package,2),m("In transit",moving,Truck,customer?2:27),m("Delivered",delivered,CheckCircle,2),role==="Manager"||role==="Dispatcher"?m("Active vehicles",vehicles,Truck,16):m("Pending",data.filter(a=>!["Dispatched","Delivered"].includes(a.status)),Clock3,2)];
+ [m(customer?"My shipments":driver?"Assigned trips":role==="Dispatcher"?"Dispatch queue":"Total shipments",data,Package,2),m("In transit",moving,Truck,customer?2:27),m("Delivered",delivered,CheckCircle,2),role==="Manager"||role==="Dispatcher"?m("Active vehicles",vehicles,Truck,16):role==="Company"?["On-time delivery",timed.length?(100*onTime.length/timed.length).toFixed(1)+"%":"—",Clock3,onTime,()=>go(2)]:m("Pending",data.filter(a=>!["Dispatched","Delivered"].includes(a.status)),Clock3,2)];
  const status=a=>admin?a.state:money?a.d.paid?"Paid":"Due":a.status==="Dispatched"?"In transit":a.status;
  const distribution=wh?[["Occupied",stored.length],["Empty",locations.length-stored.length]]:percentages25(rows,admin?a=>a.plan:status);
  const total=wh?locations.length:rows.length;
@@ -796,14 +804,16 @@ function Summary25({role,data,account={},firm,go,view,preview,area="WH001-F01",a
  let pos=0;
  const segments=distribution.slice(0,4);if(distribution.length>4)segments.push(["Other",distribution.slice(4).reduce((n,a)=>n+a[1],0)]);
  const gradient=segments.filter(a=>a[1]).map((a,i)=>{const start=pos;pos+=a[1]*100/total;return colors[i]+" "+start+"% "+Math.max(start,pos-.55)+"%,white "+Math.max(start,pos-.55)+"% "+pos+"%"}).join(",");
- const recent=admin?"New businesses":team?"Team members":money?"Recent invoices":support?"Latest requests":wh?"Recent packages":driver?"My trips":role==="Dispatcher"?"Dispatch queue":"Recent shipments";
+ const recent=customer?"My shipments":role==="Agent"?"Latest shipments":role==="Manager"?"Shipment activity":role==="Operator"?"Receiving queue":role==="Warehouse Operator"?"Package queue":role==="Viewer"?"Package status":admin?"New businesses":team?"Team members":money?"Recent invoices":support?"Latest requests":wh?"Recent packages":driver?"My trips":role==="Dispatcher"?"Dispatch queue":"Recent shipments";
  const more=()=>admin?document.getElementById("directory25")?.scrollIntoView({behavior:"smooth"}):go(team?9:money?18:support?24:2);
  const trendRows=admin?(account.queue||[]).filter(b=>b.paid):team?data:rows;
  const chart=series25(trendRows,days);
+ const deliveryTrend=["Company","Manager","Customer"].includes(role);
+ const activityRows=deliveryTrend?delivered.map(a=>({created:arrival(a)})).filter(a=>a.created):team?data:rows;
  return <div className="summary25">
- <Cards25 items={cards}/>
+ <Cards25 items={cards} days={days}/>
  <div className="mid25">
- <section><div className="heading25"><h3>{travel?<><i/>{driver?"Current trip":customer?"Shipment tracking":role==="Dispatcher"?"Dispatch tracking":"Live fleet tracking"}</>:wh?"Warehouse occupancy":admin?"Subscription payments":money?"Invoice activity":support?"Request volume":team?"Shipment activity":"Processing activity"}</h3>
+ <section><div className="heading25"><h3>{travel?<><i/>{driver?"Current trip":customer?"Track "+(trip?.id||"shipment"):role==="Agent"?"Active deliveries":role==="Manager"?"Fleet overview":role==="Dispatcher"?"Dispatch tracking":"Live fleet tracking"}</>:role==="Viewer"?"Inventory overview":role==="Warehouse Operator"?"Picking progress":role==="Branch Manager"?"Branch activity":role==="Operator"?"Receiving activity":wh?"Warehouse occupancy":admin?"Subscription payments":money?"Invoice activity":support?"Request volume":team?"Shipment activity":"Processing activity"}</h3>
  <button onClick={()=>travel?customer?view(trip):go(27):wh?go(1):admin?go(11):go(support?24:money?18:2)} disabled={customer&&!trip}>{travel&&!customer?"Full map":wh?"View bins":"View details"} <ArrowRight/></button></div>
  {travel?preview?<button className="sampleMap25" onClick={()=>customer?view(trip):go(27)} disabled={!trip}>
  <svg viewBox="0 0 800 316" preserveAspectRatio="none"><path stroke="#f4742a" d="M110 68L142 88 167 97 208 127 240 145 302 174 352 182 408 194 448 197 475 177 510 161 565 156"/><path stroke="#303844" d="M148 286L204 263 252 256 330 233 363 232 395 215 409 194"/><path stroke="#149b60" d="M313 78L353 112 392 127 446 132 475 177"/></svg>
@@ -818,8 +828,8 @@ function Summary25({role,data,account={},firm,go,view,preview,area="WH001-F01",a
  <div className="low25">
  <section><div className="heading25"><h3>{admin?"Subscription plans":money?"Payment status":wh?"Storage capacity":support?"Request status":team?"Staff status":"Shipment status"}</h3></div>
  <div className="ringrow25"><div className="ring25" style={{background:gradient?"conic-gradient("+gradient+")":"#eee"}}><strong>{compactNum(total)}</strong></div><div>{segments.map(([name,n],i)=><p key={name}><i style={{background:colors[i]}}/>{name}<b>{+(100*n/(total||1)).toFixed(1)}%</b></p>)}</div></div></section>
- <section><div className="heading25"><h3>{admin?"Subscriptions":support?"New requests":money?"Invoices issued":"Shipments received"}</h3><select aria-label="Chart period" value={limit} onChange={e=>setLimit(+e.target.value)}><option value="7">7 days</option><option value="28">28 days</option></select></div>
- <Plot25 large color="#f4742a" values={series25(team?data:rows,limit)}/><div className="dates25">{Array.from({length:7},(_,i)=><small key={i}>{new Date(Date.now()-(6-i)*limit/7*86400000).toLocaleDateString("en-GB",limit===7?{weekday:"short"}:{day:"numeric",month:"short"})}</small>)}</div></section>
+ <section><div className="heading25"><h3>{deliveryTrend?(customer?"Delivery history":limit===7?"Deliveries this week":"Deliveries"):role==="Agent"?"Shipment volume":role==="Viewer"?"Weekly receipts":admin?"New subscriptions":support?"New requests":money?"Invoices issued":"Shipments received"}</h3><select aria-label="Chart period" value={limit} onChange={e=>setLimit(+e.target.value)}><option value="7">7 days</option><option value="28">28 days</option></select></div>
+ <Plot25 large color="#f4742a" values={series25(activityRows,limit)}/><div className="dates25">{Array.from({length:7},(_,i)=><small key={i}>{new Date(Date.now()-(6-i)*limit/7*86400000).toLocaleDateString("en-GB",limit===7?{weekday:"short"}:{day:"numeric",month:"short"})}</small>)}</div></section>
  <section><div className="heading25"><h3>{admin?"Account types":team?"Team by role":money?"Invoices by customer":support?"Request types":travel?"Top routes":"Stock by rack"}</h3><button className="link" onClick={more}>Details →</button></div>
  {bars.map(([s,n],i)=><div key={s} className="progress25"><span>{s}</span><b>{Math.round(100*n/rows.length)}%</b><div><i style={{background:colors[i],width:100*n/rows.length+"%"}}/></div></div>)}{!bars.length&&<p>No records yet</p>}</section>
  </div></div>
@@ -840,7 +850,7 @@ function Operations25({page,mode,manager,account,data,vehicles,ops,open,manage,t
  const [adding,show]=state(false);
  const isFleet=page===16,driver=mode==="Drivers",trailer=mode==="Trailers",route=page===17,team=page===9,bill=page===18,support=page===24;
  const label=team?"Staff & roles":bill?"Invoices":support?"Support":route?"Route planning":isFleet?mode:"Shipments";
- const allowed=manager&&(account.tier||5)>=2&&!account.locked;
+ const allowed=manager&&(account.tier??5)>=2&&!account.locked;
  const cols=team?["Team member","Role","Status"]:bill?["Shipment","Customer","Amount (TZS)","Payment status","Received"]:support?["Request","Customer","Category","Details","Status","Updated"]:route?["Route","Origin, destination & stops","Status","Created"]:isFleet?driver?["Driver account","Vehicle","Details","Status","Assigned shipments"]:trailer?["Trailer ID","Registration","Type & capacity","Status","Added"]:["Vehicle","Driver","Details","Status","Added"]:["Shipment ID","Origin → Destination","Status","Vehicle","Driver","ETA"];
  const records=ops.filter(o=>route?o.kind==="Route":support?["Support","Pickup","Delivery","Storage"].includes(o.kind):o.kind==="Vehicle"&&((o.detail.code==="TRAILER")===trailer));
  const entries=team?(account.members||[]).map(m=>({fields:[m.email,m.role,m.status],status:m.status,action:<button onClick={()=>document.getElementById("team25")?.scrollIntoView()}>Manage</button>})):bill||page===2?data.filter(p=>!bill||p.d?.charge).map(p=>{
@@ -1725,7 +1735,8 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     </button>
   );
   const icons=[LayoutDashboard,Box,Package,ArrowDownToLine,Boxes,Users,History,ChartColumn,Building2,Users,CreditCard,ReceiptText,LayoutDashboard,Truck,Truck,PackageOpen,Truck,Map,CreditCard,Building2,Grid2X2,Grid2X2,Bell,Settings2,Users,ReceiptText,Settings2,LocateFixed,ReceiptText];
-  const navName=i=>({0:"Workspace overview",1:"Warehouse Map",2:activeRole==="Driver"?"My shipments":"Shipments",3:"Receiving & Putaway",4:"Transfers & Picking",5:"Customers",6:"Stock Movements",7:"Reports & Analytics",8:"Businesses",9:"Users & Permissions",10:"Subscription",11:"Billing Admin",14:activeRole==="Driver"?"My deliveries":"Delivery Management",23:"Settings",24:"Service requests"}[i]||specials[i-12]);
+  const navName=i=>({0:"Workspace overview",1:"Warehouse Map",2:activeRole==="Driver"?"My shipments":"Shipments",3:"Receiving & Putaway",4:"Transfers & Picking",5:"Customers",6:"Stock Movements",7:"Analytics",8:"Businesses",9:"Users & Permissions",10:"Subscription",11:"Billing Admin",14:activeRole==="Driver"?"My deliveries":"Delivery Management",23:"Settings",24:"Service requests"}[i]||specials[i-12]);
+  const primary26=activeRole==="Super Admin"?[8,11,9,10,24,7]:[2,1,16,27,5,7,28,26,18,9,24,17];
   const counts={1:inBin.length,2:data.length,3:pending.length,4:ready.length,5:new Set(data.map(a=>a.customer)).size,6:events.length,9:account.members.length,13:data.filter(a=>["Registered","Picked up"].includes(a.status)).length,14:delivered.length,15:records("Storage").length,16:vehicles.length,17:records("Route").length,18:data.filter(a=>a.d?.charge&&!a.d.paid).length,19:floors.length,20:8,21:records("Count").length,24:records("Support").filter(a=>a.status==="Open").length,25:records("Rate").length,27:moving.length};
   const countNames={1:"In storage",2:activeRole==="Driver"?"Assigned shipments":"Shipments",3:"Awaiting putaway",4:"Ready for dispatch",6:"Movements",9:"Staff & invites",13:"Pickup queue",14:"Delivered",16:"Active vehicles",19:"Floors",20:"Racks per floor",24:"Open requests",25:"Rates",27:"In transit"};
   const tiles=links.filter(i=>Object.hasOwn(counts,i)).slice(0,4).map(i=>[countNames[i]||navName(i),counts[i],icons[i],i]);
@@ -1925,16 +1936,20 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
 
 
         {session.admin && <button onClick={()=>window.location.assign("/dashboard?demo=1")}><Users/>Demo accounts</button>}
-        {line(dashboard,LayoutDashboard,activeRole==="Owner"?(agent?"Agent Dashboard":"Company Dashboard"):activeRole+" Dashboard")}
+        {line(dashboard,LayoutDashboard,"Dashboard")}
         <h6>{activeRole==="Super Admin"?"Platform":"Workspace"}</h6>
+        {primary26.filter(i=>links.includes(i)&&i!==dashboard && (i!==28 || account.canPaper)).map(i=>i===16?<div key={i} className="fleetNav25">{["Fleet","Drivers","Trailers"].map((m,k)=>{const Icon=[Truck,Users,Container25][k];return <button key={m} className={page===16&&m===fleetMode?"active":""} onClick={()=>{route(16);setFleetMode(m)}}><Icon/>{m}</button>})}</div>:line(i,icons[i],navName(i)))}
+        <details className="more26" open={page!==dashboard&&!primary26.includes(page)&&![22,23].includes(page)}>
+          <summary>More tools <ChevronDown/></summary>
         {can("Receive") && button("Create Shipment",Plus,()=>open("Create shipment"))}
         {(account.canScan || visible(1)) && button("QR Labels & Scanner",ScanLine,()=>open("Scan QR"))}
-        {links.filter(i=>i!==dashboard && (i!==28 || account.canPaper)).map(i=>i===16?<div key={i} className="fleetNav25">{["Fleet","Drivers","Trailers"].map((m,k)=>{const Icon=[Truck,Users,Container25][k];return <button key={m} className={page===16&&m===fleetMode?"active":""} onClick={()=>{route(16);setFleetMode(m)}}><Icon/>{m}</button>})}</div>:line(i,icons[i],navName(i)))}
+        {links.filter(i=>![dashboard,22,23,...primary26].includes(i)&&(i!==28||account.canPaper)).map(i=>line(i,icons[i],navName(i)))}
         {visible(1) && button("Racks & Bins",Layers,()=>{route(1);expand(true)})}
+        </details>
         <h6>Account</h6><DemoReturn session={session}/>
         {line(22,Bell,"Notifications")}
         <button onClick={()=>open("Dashboard view")}><UserRoundCog/>Dashboard view</button>
-        {!links.includes(23) && line(23,Settings2,"Settings")}
+        {line(23,Settings2,"Settings")}
         {session.preview?<button onClick={()=>window.location.assign("/login")}><ArrowRight/>Back to sign in</button>:<button onClick={signOut}><ArrowRight/>Sign out</button>}
       </aside>
       {menu && <div className="shade" onClick={() => toggle(false)} />}
@@ -1942,7 +1957,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
       <main className="ui25" data-page={page}>
         <header>
           <div className="headingTitle25"><h1>{title}</h1><small>{account.name}　 /　{new Date().toLocaleDateString("en-GB",{dateStyle:"long",timeZone:"Africa/Dar_es_Salaam"})}</small></div>
-          <button className="mobile" onClick={() => toggle(true)}>
+          <button className="mobile" aria-label="Open navigation" onClick={() => toggle(true)}>
             <Menu />
           </button>
           <div className="headerTitle">
@@ -1953,7 +1968,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
             <Search />
             <input
               id="search"
-              placeholder="Search packages, customers or boxes..."
+              placeholder="Search across workspace…" aria-label="Search packages, customers or boxes"
               value={q}
               onChange={(e) => query(e.target.value)}
               onKeyDown={(e) => {
@@ -2043,7 +2058,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
             <Bell />
             {ops.filter((o) => o.status === "Open").length || ""}
           </button>
-          {!isMap&&<select className="period25" aria-label="Reporting period" value={period} onChange={e=>days(+e.target.value)}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select>}
+          {[0,12].includes(page)&&<select className="period25" aria-label="Reporting period" value={period} onChange={e=>days(+e.target.value)}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select>}
           {can("Receive")&&page<8&&!isMap&&<button className="primary action25" onClick={()=>open(page===3?"Receive package":"Create shipment")}><Plus/>{page===3?"Receive package":"Create Shipment"}</button>}
           <button className="profile" aria-label={"Dashboard view · "+activeRole} title="Dashboard view" onClick={() => open("Dashboard view")}>
             <span className="avatar">
@@ -2059,7 +2074,8 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         <article>
           {[0,12].includes(page)&&<Summary25 role={activeRole==="Owner"?(agent?"Agent":"Company"):activeRole} data={data} account={account} firm={firm} locations={codes} area={area} days={period} preview={session.preview}
             go={i=>route(visible(i)?i:2)} view={a=>open("Package details",a)} adminView={async a=>{try{detail(await request(firm,{action:"Inspect",id:a.id}))}catch(e){error(e.message)}}}/>}
-          {[2,9,16,17,18,24].includes(page)&&<Operations25 key={page+"-"+fleetMode} {...{page,manager,account,data,vehicles,ops,open,manage,visible}} mode={fleetMode} go={(i,m)=>{route(i);if(m)setFleetMode(m)}} tools={page===2?<button onClick={csv}><Download/>Export</button>:null}/>}
+          {page===2&&filter&&<button className="filterReset26" onClick={()=>change("")}>{filter} · Show all shipments <X/></button>}
+          {[2,9,16,17,18,24].includes(page)&&<Operations25 key={page+"-"+fleetMode+"-"+filter} {...{page,manager,account,vehicles,ops,open,manage,visible}} data={page===2?rows:data} mode={fleetMode} go={(i,m)=>{route(i);if(m)setFleetMode(m)}} tools={page===2?<button onClick={csv}><Download/>Export</button>:null}/>}
           {page===1&&<Cards25 items={[["Storage bins",codes.length,Boxes],["Occupied bins",inBin.length,Warehouse,inBin],["Available bins",free.length,Grid2X2],["Awaiting putaway",pending.length,PackageOpen,pending,()=>route(visible(3)?3:2)]]}/>}
           {page===27&&<Cards25 items={[["Total shipments",data.length,Package,data],["In transit",moving.length,Truck,moving],["Delivered",delivered.length,CheckCircle,delivered],["Pending",data.length-moving.length-delivered.length,Clock3,data.filter(a=>!moving.includes(a)&&!delivered.includes(a))]]}/>}
           {page === 20 && manager && (
@@ -2847,17 +2863,17 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                       <div className="tools">
                         <button
                           title="Zoom in"
-                          onClick={() => z(Math.min(3, zoom + 0.25))}
+                          onClick={() => z(Math.min(5, zoom + 0.5))}
                         >
                           <Plus />
                         </button>
                         <button
                           title="Zoom out"
-                          onClick={() => z(Math.max(1, zoom - 0.25))}
+                          onClick={() => z(Math.max(1, zoom - 0.5))}
                         >
                           <Minus />
                         </button>
-                        <button onClick={() => z(1)}>Fit</button>
+                        <button onClick={e=>{z(1);e.currentTarget.closest(".map")?.querySelector(".scroll")?.scrollTo(0,0)}}>Fit</button>
                         <button
                           aria-pressed={zones}
                           onClick={() => zone(!zones)}
@@ -2889,7 +2905,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                     className={editing ? "floor editing" : "floor"}
                     style={{
                       width: zoom * 100 + "%",
-                      minWidth: "calc(var(--base,490px) * " + zoom + ")",
+                      minWidth: 0,
                     }}
                   >
                     {racks &&
