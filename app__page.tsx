@@ -5322,17 +5322,6 @@ const landingFaq=[
 ];
 function TaglineReveal(){
   const text="Your warehouse and delivery team, working from the same record.";
-  useEffect(()=>{
-    const words=Array.from(document.querySelectorAll<HTMLElement>(".landingWord"));
-    if(!words.length)return;
-    const reveal=()=>words.forEach(word=>word.classList.add("isVisible"));
-    if(!("IntersectionObserver" in window)||window.matchMedia("(prefers-reduced-motion: reduce)").matches){reveal();return}
-    const observer=new IntersectionObserver(entries=>{
-      for(const entry of entries)if(entry.isIntersecting){entry.target.classList.add("isVisible");observer.unobserve(entry.target)}
-    },{threshold:.55,rootMargin:"0px 0px -12% 0px"});
-    words.forEach(word=>observer.observe(word));
-    return ()=>observer.disconnect();
-  },[]);
   return <section className="landingTagline" aria-labelledby="landingTaglineTitle">
     <p className="landingEyebrow">A clearer handoff</p>
     <h2 id="landingTaglineTitle"><span aria-hidden="true">{text.split(" ").map((word,index)=><span className="landingWord" data-word={word} style={{transitionDelay:`${index*42}ms`}} key={index}>{word}</span>)}</span><span className="siteSrOnly">{text}</span></h2>
@@ -5341,13 +5330,21 @@ function TaglineReveal(){
 function HomeLanding(){
   useEffect(()=>{
     const sections=Array.from(document.querySelectorAll<HTMLElement>(".landingReveal"));
-    if(!sections.length)return;
-    if(!("IntersectionObserver" in window)||window.matchMedia("(prefers-reduced-motion: reduce)").matches){sections.forEach(section=>section.classList.add("isVisible"));return}
-    const observer=new IntersectionObserver(entries=>{
-      for(const entry of entries)if(entry.isIntersecting){entry.target.classList.add("isVisible");observer.unobserve(entry.target)}
+    const words=Array.from(document.querySelectorAll<HTMLElement>(".landingWord"));
+    if(!sections.length&&!words.length)return;
+    const reveal=()=>[...sections,...words].forEach(element=>element.classList.add("isVisible"));
+    if(!("IntersectionObserver" in window)||window.matchMedia("(prefers-reduced-motion: reduce)").matches){reveal();return}
+    const site=document.querySelector(".webSite");
+    site?.classList.add("revealReady");
+    const sectionObserver=new IntersectionObserver(entries=>{
+      for(const entry of entries)if(entry.isIntersecting){entry.target.classList.add("isVisible");sectionObserver.unobserve(entry.target)}
     },{threshold:.14,rootMargin:"0px 0px -8% 0px"});
-    sections.forEach(section=>observer.observe(section));
-    return ()=>observer.disconnect();
+    const wordObserver=new IntersectionObserver(entries=>{
+      for(const entry of entries)if(entry.isIntersecting){entry.target.classList.add("isVisible");wordObserver.unobserve(entry.target)}
+    },{threshold:.55,rootMargin:"0px 0px -12% 0px"});
+    sections.forEach(section=>sectionObserver.observe(section));
+    words.forEach(word=>wordObserver.observe(word));
+    return ()=>{sectionObserver.disconnect();wordObserver.disconnect();site?.classList.remove("revealReady")};
   },[]);
   return <div className="landingHome">
     <section className="landingProof" aria-label="Swahivo workflow">

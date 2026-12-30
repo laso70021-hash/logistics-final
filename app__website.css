@@ -71,9 +71,10 @@ aside .brand .siteMark{width:76%;max-height:47px}
 .landingTagline{margin:96px 0;padding:64px 0;background:#f6f4f0;text-align:center}
 .landingEyebrow{margin:0 0 16px!important;color:var(--site-blue)!important;font-size:12px!important;line-height:16px!important;font-weight:600;letter-spacing:.04em}
 .landingTagline h2{max-width:900px;margin:0 auto;padding:0 24px;font-size:48px;line-height:48px}
-.landingWord{position:relative;display:inline-block;padding-inline-end:.22em;color:rgba(8,31,62,.32);white-space:normal}
+.landingWord{position:relative;display:inline-block;padding-inline-end:.22em;color:var(--site-ink);white-space:normal}
+.webSite.revealReady .landingWord{color:rgba(8,31,62,.32)}
 .landingWord::after{position:absolute;inset:0;content:attr(data-word);color:var(--site-ink);opacity:0;white-space:pre}
-.landingWord.isVisible::after{opacity:1}
+.webSite.revealReady .landingWord.isVisible::after{opacity:1}
 .siteSrOnly{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .landingSection{padding:0 0 80px}
 .landingSectionHead{max-width:680px;margin:0 auto 40px;text-align:center}
@@ -180,8 +181,8 @@ aside .brand .siteMark{width:76%;max-height:47px}
   .webSite .webBtn:hover,.webTextLink:hover{transform:translateY(-2px)}
   .webMenuToggle span{transition:transform 500ms cubic-bezier(.22,1,.36,1)}
   .landingWord::after{transition:opacity 600ms cubic-bezier(.22,1,.36,1)}
-  .landingReveal{transform:translateY(32px);opacity:0;transition:transform 700ms cubic-bezier(.22,1,.36,1),opacity 700ms cubic-bezier(.22,1,.36,1)}
-  .landingReveal.isVisible{transform:translateY(0);opacity:1}
+  .webSite.revealReady .landingReveal{transform:translateY(32px);opacity:0;transition:transform 700ms cubic-bezier(.22,1,.36,1),opacity 700ms cubic-bezier(.22,1,.36,1)}
+  .webSite.revealReady .landingReveal.isVisible{transform:translateY(0);opacity:1}
   .webMenu.opened a{animation:webNavIn 500ms cubic-bezier(.22,1,.36,1) both}
   .webMenu.opened a:nth-child(1){animation-delay:0ms}
   .webMenu.opened a:nth-child(2){animation-delay:60ms}
