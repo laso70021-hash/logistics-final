@@ -1094,7 +1094,7 @@ async function handleWithDb(req: Request, db: any) {
     });
     const directory = admin
       ? await all(
-      "SELECT f.id,f.name,f.contact,f.kind,f.state,f.plan,f.until_ms,f.activation_until_ms,f.revision,f.profile,q.price,q.seats quotedSeats,q.cap quotedCap,q.firm quoteRequested,(SELECT count(*) FROM stock WHERE firm=f.id AND created>=?) monthly,1+(SELECT count(*) FROM staff WHERE firm=f.id) seats,CASE WHEN f.id='main' THEN (SELECT count(*) FROM parcels) ELSE (SELECT count(*) FROM stock WHERE firm=f.id) END volume FROM firms f LEFT JOIN quotes q ON q.firm=f.id ORDER BY f.created DESC",month,
+      "SELECT f.id,f.name,f.contact,f.kind,f.state,f.plan,f.created,f.until_ms,f.activation_until_ms,f.revision,f.profile,q.price,q.seats quotedSeats,q.cap quotedCap,q.firm quoteRequested,(SELECT count(*) FROM stock WHERE firm=f.id AND created>=?) monthly,1+(SELECT count(*) FROM staff WHERE firm=f.id) seats,CASE WHEN f.id='main' THEN (SELECT count(*) FROM parcels) ELSE (SELECT count(*) FROM stock WHERE firm=f.id) END volume FROM firms f LEFT JOIN quotes q ON q.firm=f.id ORDER BY f.created DESC",month,
         )
       : [];
     const receivingRequests = can("Receive") || can("Verify") || can("Store")

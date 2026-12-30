@@ -816,10 +816,18 @@ function series25(records,days=7){
  const dates=records.map(x=>Math.floor((Number(x.created)+10800000)/86400000)),today=Math.floor((Date.now()+10800000)/86400000);
  return Array.from({length:7},(_,i)=>dates.filter(t=>t>today-days+Math.floor(days*i/7)&&t<=today-days+Math.floor(days*(i+1)/7)).length)
 }
-function Cards25({items,days=7}){
+function revenueSeries25(records,days=7){
+ const today=Math.floor((Date.now()+10800000)/86400000);
+ return Array.from({length:7},(_,i)=>records.reduce((sum,row)=>{
+  const day=Math.floor((Number(row.created)+10800000)/86400000),from=today-days+Math.floor(days*i/7),to=today-days+Math.floor(days*(i+1)/7);
+  return sum+(row.paid&&day>from&&day<=to?Number(row.amount)||0:0)
+ },0))
+}
+function Cards25({items,days=7,admin=false}){
+ const cardAccents=admin?["var(--admin-accent)","var(--admin-ink)","var(--admin-ink)","var(--admin-accent)"]:accents;
  return <div className="cards25">{items.map(([label,value,Icon,rows=[],action],i)=>{
  const values=series25(rows,days);
- const inside=<><span>{label}<Icon/></span><strong>{compactNum(value)}</strong><small>{rows.length?<><ArrowUpRight/>{values.reduce((a,b)=>a+b,0)} <em>in the last {days} days</em></>:<em>Current total</em>}</small><Plot25 color={accents[i]} values={values}/></>;
+  const inside=<><span>{label}<Icon/></span><strong>{compactNum(value)}</strong><small>{rows.length?<><ArrowUpRight/>{values.reduce((a,b)=>a+b,0)} <em>in the last {days} days</em></>:<em>Current total</em>}</small><Plot25 color={cardAccents[i]} values={values}/></>;
  return action?<button key={label} onClick={action}>{inside}</button>:<div key={label}>{inside}</div>
  })}</div>
 }
@@ -861,27 +869,31 @@ function Summary25({role,data,account={},firm,go,view,preview,area="WH001-F01",a
  const total=wh?locations.length:rows.length;
  const key=a=>admin?a.kind:team?a.role:support?a.kind:money?a.customer:travel?[(a.d||a.detail)?.from,(a.d||a.detail)?.to].filter(Boolean).join(" → "):a.spot?.split("/").pop().split("-")[0]||"Outside racks";
  const bars=percentages25(rows,key).slice(0,4);
- const colors=["#f4742a","#303844","#edb34d","#376ce4","#159a61"];
+ const colors=admin?["var(--admin-accent)","var(--admin-ink)","var(--admin-soft)","#376ce4","#159a61"]:["#f4742a","#303844","#edb34d","#376ce4","#159a61"];
+ const regionName=a=>{const profile=a?.profile||{},address=String(profile.address||"").split(",").map(v=>v.trim()).filter(Boolean),tail=address[address.length-1]||"",fallback=/^(tanzania|united republic of tanzania)$/i.test(tail)?address[address.length-2]:tail;return String(profile.region||profile.city||fallback||"").trim()};
+ const firmsById=new globalThis.Map(rows.map(a=>[a.id,a])),regionTotals=new globalThis.Map();
+ if(admin)for(const bill of account.queue||[]){if(!bill.paid)continue;const firmRow=firmsById.get(bill.firm),name=firmRow&&regionName(firmRow);if(!name)continue;const id=name.toLocaleLowerCase();const prior=regionTotals.get(id);regionTotals.set(id,{name:prior?.name||name,amount:(prior?.amount||0)+(Number(bill.amount)||0)})}
+ const regionRevenue=[...regionTotals.values()].sort((a,b)=>b.amount-a.amount).slice(0,4),regionTotal=regionRevenue.reduce((sum,a)=>sum+a.amount,0);
  let pos=0;
  const segments=distribution.slice(0,4);if(distribution.length>4)segments.push(["Other",distribution.slice(4).reduce((n,a)=>n+a[1],0)]);
  const gradient=segments.filter(a=>a[1]).map((a,i)=>{const start=pos;pos+=a[1]*100/total;return colors[i]+" "+start+"% "+Math.max(start,pos-.55)+"%,white "+Math.max(start,pos-.55)+"% "+pos+"%"}).join(",");
  const recent=customer?"My shipments":role==="Agent"?"Latest shipments":role==="Manager"?"Shipment activity":role==="Operator"?"Receiving queue":role==="Warehouse Operator"?"Package queue":role==="Viewer"?"Package status":admin?"New businesses":team?"Team members":money?"Recent invoices":support?"Latest requests":wh?"Recent packages":driver?"My trips":role==="Dispatcher"?"Dispatch queue":"Recent shipments";
  const more=()=>admin?document.getElementById("directory25")?.scrollIntoView({behavior:"smooth"}):go(team?9:money?18:support?24:2);
  const trendRows=admin?(account.queue||[]).filter(b=>b.paid):team?data:rows;
- const chart=series25(trendRows,days);
+ const chart=admin?revenueSeries25(trendRows,days):series25(trendRows,days);
  const deliveryTrend=["Company","Manager","Customer"].includes(role);
- const activityRows=deliveryTrend?delivered.map(a=>({created:arrival(a)})).filter(a=>a.created):team?data:rows;
+ const activityRows=admin?rows:deliveryTrend?delivered.map(a=>({created:arrival(a)})).filter(a=>a.created):team?data:rows;
  return <div className="summary25">
- <Cards25 items={cards} days={days}/>
+ <Cards25 items={cards} days={days} admin={admin}/>
  <div className="mid25">
- <section><div className="heading25"><h3>{travel?<><i/>{driver?"Current trip":customer?"Track "+(trip?.id||"shipment"):role==="Agent"?"Active deliveries":role==="Manager"?"Fleet overview":role==="Dispatcher"?"Dispatch tracking":"Live fleet tracking"}</>:role==="Viewer"?"Inventory overview":role==="Warehouse Operator"?"Picking progress":role==="Branch Manager"?"Branch activity":role==="Operator"?"Receiving activity":wh?"Warehouse occupancy":admin?"Subscription payments":money?"Invoice activity":support?"Request volume":team?"Shipment activity":"Processing activity"}</h3>
+ <section><div className="heading25"><h3>{travel?<><i/>{driver?"Current trip":customer?"Track "+(trip?.id||"shipment"):role==="Agent"?"Active deliveries":role==="Manager"?"Fleet overview":role==="Dispatcher"?"Dispatch tracking":"Live fleet tracking"}</>:role==="Viewer"?"Inventory overview":role==="Warehouse Operator"?"Picking progress":role==="Branch Manager"?"Branch activity":role==="Operator"?"Receiving activity":wh?"Warehouse occupancy":admin?"Subscription revenue":money?"Invoice activity":support?"Request volume":team?"Shipment activity":"Processing activity"}</h3>
  <button onClick={()=>travel?customer?view(trip):go(27):wh?go(1):admin?go(11):go(support?24:money?18:2)} disabled={customer&&!trip}>{travel&&!customer?"Full map":wh?"View bins":"View details"} <ArrowRight/></button></div>
  {travel?preview?<button className="sampleMap25" onClick={()=>customer?view(trip):go(27)} disabled={!trip}>
  <svg viewBox="0 0 800 316" preserveAspectRatio="none"><path stroke="#f4742a" d="M110 68L142 88 167 97 208 127 240 145 302 174 352 182 408 194 448 197 475 177 510 161 565 156"/><path stroke="#303844" d="M148 286L204 263 252 256 330 233 363 232 395 215 409 194"/><path stroke="#149b60" d="M313 78L353 112 392 127 446 132 475 177"/></svg>
  {[[14,22,1],[44,58,0],[71,49,4],[31,81,1],[55,41,4]].map(([x,y,c])=><i key={x} style={{left:x+"%",top:y+"%",background:colors[c]}}><Truck/></i>)}
  <span><b>{dest.vehicle||trip?.id||"Demo fleet"}</b><small>{dest.from||"Origin"} → {dest.to||"Destination"}</small><small>Simulated route</small></span></button>:trip&&firm?<Geo firm={firm} id={trip.id} from={dest.from} to={dest.to} gps={dest.gps}/>:<div className="empty"><Truck/>{trip?trip.id+" · "+[dest.from,dest.to].filter(Boolean).join(" → "):"No active trips"}</div>
  :wh?<div className="facility25"><button onClick={()=>go(1)} aria-label="Open floor plan">{Array.from({length:8},(_,i)=><span key={i}><b>R0{i+1}</b>{locations.slice(i*12,i*12+12).map(c=><i key={c} style={{background:stored.some(p=>p.spot===c)?"#f5c24f":"#70c694"}}/>)}</span>)}</button><div><h3>{area}</h3><p>{stored.length} occupied</p><p>{locations.length-stored.length} empty</p><p>{pending.length} awaiting putaway</p><button className="primary" onClick={()=>go(1)}>Warehouse map</button></div></div>
- :<div className="hist25">{chart.map((n,i)=><div key={i}><b>{n}</b><span style={{height:Math.max(1,n/Math.max(...chart,1)*80)+"%"}}/><small>{new Date(Date.now()-(6-i)*days/7*86400000).toLocaleDateString("en-GB",{day:"numeric",month:"short"})}</small></div>)}</div>}
+  :<div className="hist25">{chart.map((n,i)=><div key={i}><b>{admin?compactNum(n):n}</b><span style={{height:Math.max(1,n/Math.max(...chart,1)*80)+"%"}}/><small>{new Date(Date.now()-(6-i)*days/7*86400000).toLocaleDateString("en-GB",{day:"numeric",month:"short"})}</small></div>)}</div>}
  </section>
  <section><div className="heading25"><h3>{recent}</h3><button className="link" onClick={more}>View all →</button></div>
  {rows.slice(0,5).map((a,i)=><button className="event25" key={a.id||a.email} onClick={()=>admin?adminView(a):team||support?more():view(a)}><i style={{color:colors[i%3]}}>{team?<Users/>:admin?<Building2/>:money?<ReceiptText/>:travel?<Truck/>:<Package/>}</i><span><b>{admin?a.name:team?a.email:a.id}</b><small>{admin?a.plan:team?a.role:support?a.kind:travel?key(a)||a.customer:a.product}</small></span><Status25 value={status(a)}/></button>)}
@@ -890,9 +902,9 @@ function Summary25({role,data,account={},firm,go,view,preview,area="WH001-F01",a
  <section><div className="heading25"><h3>{admin?"Subscription plans":money?"Payment status":wh?"Storage capacity":support?"Request status":team?"Staff status":"Shipment status"}</h3></div>
  <div className="ringrow25"><div className="ring25" style={{background:gradient?"conic-gradient("+gradient+")":"#eee"}}><strong>{compactNum(total)}</strong></div><div>{segments.map(([name,n],i)=><p key={name}><i style={{background:colors[i]}}/>{name}<b>{+(100*n/(total||1)).toFixed(1)}%</b></p>)}</div></div></section>
  <section><div className="heading25"><h3>{deliveryTrend?(customer?"Delivery history":limit===7?"Deliveries this week":"Deliveries"):role==="Agent"?"Shipment volume":role==="Viewer"?"Weekly receipts":admin?"New subscriptions":support?"New requests":money?"Invoices issued":"Shipments received"}</h3><select aria-label="Chart period" value={limit} onChange={e=>setLimit(+e.target.value)}><option value="7">7 days</option><option value="28">28 days</option></select></div>
- <Plot25 large color="#f4742a" values={series25(activityRows,limit)}/><div className="dates25">{Array.from({length:7},(_,i)=><small key={i}>{new Date(Date.now()-(6-i)*limit/7*86400000).toLocaleDateString("en-GB",limit===7?{weekday:"short"}:{day:"numeric",month:"short"})}</small>)}</div></section>
- <section><div className="heading25"><h3>{admin?"Account types":team?"Team by role":money?"Invoices by customer":support?"Request types":travel?"Top routes":"Stock by rack"}</h3><button className="link" onClick={more}>Details →</button></div>
- {bars.map(([s,n],i)=><div key={s} className="progress25"><span>{s}</span><b>{Math.round(100*n/rows.length)}%</b><div><i style={{background:colors[i],width:100*n/rows.length+"%"}}/></div></div>)}{!bars.length&&<p>No records yet</p>}</section>
+  <Plot25 large color={admin?"var(--admin-accent)":"#f4742a"} values={series25(activityRows,limit)}/><div className="dates25">{Array.from({length:7},(_,i)=><small key={i}>{new Date(Date.now()-(6-i)*limit/7*86400000).toLocaleDateString("en-GB",limit===7?{weekday:"short"}:{day:"numeric",month:"short"})}</small>)}</div></section>
+  <section><div className="heading25"><h3>{admin?"Revenue by region":team?"Team by role":money?"Invoices by customer":support?"Request types":travel?"Top routes":"Stock by rack"}</h3><button className="link" onClick={more}>Details →</button></div>
+  {admin?regionRevenue.map(({name,amount},i)=><div key={name} className="progress25" title={name+": "+amount.toLocaleString("en-TZ")}><span>{name} · {compactNum(amount)} TZS</span><b>{Math.round(100*amount/(regionTotal||1))}%</b><div><i style={{background:colors[i],width:100*amount/(regionTotal||1)+"%"}}/></div></div>):bars.map(([s,n],i)=><div key={s} className="progress25"><span>{s}</span><b>{Math.round(100*n/rows.length)}%</b><div><i style={{background:colors[i],width:100*n/rows.length+"%"}}/></div></div>)}{admin&&!regionRevenue.length&&<p className="empty">Add a region or city to business profiles to show paid revenue here.</p>}{!admin&&!bars.length&&<p>No records yet</p>}</section>
  </div></div>
 }
 function Register25({title,headers,entries,tools=null}){
@@ -1052,7 +1064,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
   }, []);
   const activeRole=account?.admin?"Super Admin":account?.me;
   const dashboard=account?.admin?12:0;
-  const visible=i=>hasPage(activeRole,i) || (account?.admin && hasPage(account.me,i));
+  const visible=i=>(account?.admin&&i===12) || hasPage(activeRole,i) || (account?.admin && hasPage(account.me,i));
   const page=currentPage!==null && visible(currentPage)?currentPage:dashboard;
   const [intro,links]=workspaces[activeRole]||["",[]];
   const roleHome=page===0 && account?.me!=="Owner";
@@ -1810,7 +1822,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
   const line = (i, I, name, sub = false) => visible(i) && (
     <button
       key={name}
-      className={(page === i ? "active " : "") + (sub ? "sub" : "")}
+      className={(page === i || (account.admin && i === 12) ? "active " : "") + (sub ? "sub " : "") + (account.admin && i === 12 ? "adminNavCurrent25" : "")}
       onClick={() => route(i)}
     >
       <I />
@@ -2018,7 +2030,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
   );
   return (
     <>
-      <aside className={"nav25 "+(menu ? "open" : "")}>
+      <aside className={"nav25 "+(menu ? "open " : "")+(String(page)==="12"?"adminPage25":"")}>
         <div className="brand">
           {logoImage || <Brand/>}
         </div>
@@ -2031,15 +2043,15 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         {primary26.filter(i=>links.includes(i)&&i!==dashboard && (i!==28 || account.canPaper)).map(i=>i===16?<div key={i} className="fleetNav25">{["Fleet","Drivers","Trailers"].map((m,k)=>{const Icon=[Truck,Users,Container25][k];return <button key={m} className={page===16&&m===fleetMode?"active":""} onClick={()=>{route(16);setFleetMode(m)}}><Icon/>{m}</button>})}</div>:line(i,icons[i],navName(i)))}
         <details className="more26" open={page!==dashboard&&!primary26.includes(page)&&![22,23].includes(page)}>
           <summary>More tools <ChevronDown/></summary>
-        {can("Receive") && button("Create Shipment",Plus,()=>open("Create shipment"))}
-        {can("Receive") && button("Receive packages",Inbox,()=>open("Receive package"))}
+        {can("Receive")&&!(page<8&&page!==3)&&button("Create Shipment",Plus,()=>open("Create shipment"))}
+        {can("Receive")&&!([3,29].includes(page))&&button("Receive packages",Inbox,()=>open("Receive package"))}
         {(account.canScan || visible(1)) && button("QR Labels & Scanner",ScanLine,()=>open("Scan QR"))}
         {links.filter(i=>![dashboard,22,23,...primary26].includes(i)&&(i!==28||account.canPaper)).map(i=>line(i,icons[i],navName(i)))}
         {visible(1) && button("Racks & Bins",Layers,()=>{route(1);expand(true)})}
         </details>
         <h6>Account</h6><DemoReturn session={session}/>
-        {line(22,Bell,"Notifications")}
-        <button onClick={()=>open("Dashboard view")}><UserRoundCog/>Dashboard view</button>
+        {!([0,12].includes(page))&&line(22,Bell,"Notifications")}
+        {!([0,12].includes(page))&&<button onClick={()=>open("Dashboard view")}><UserRoundCog/>Dashboard view</button>}
         {line(23,Settings2,"Settings")}
         {session.preview?<button onClick={()=>window.location.assign("/login")}><ArrowRight/>Back to sign in</button>:<button onClick={signOut}><ArrowRight/>Sign out</button>}
       </aside>
@@ -2130,11 +2142,11 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
               </label>
             </>
           )}
-          <label className="headerPeriod" aria-label="Dashboard date range">
+          {!([0,12].includes(page))&&<label className="headerPeriod" aria-label="Dashboard date range">
             <select value={period} onChange={e=>days(Number(e.target.value))}>
               {[7,14,30,90].map(n=><option key={n} value={n}>Last {n} days</option>)}
             </select>
-          </label>
+          </label>}
           {can("Receive") && ([0,1,2,3,29].includes(page)) && <button className="primary headAction" onClick={()=>open(page===3||page===29?"Receive package":"Create shipment")}>
             <Plus/>{page===3||page===29?"Receive packages":"New shipment"}
           </button>}
@@ -2147,7 +2159,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
             {ops.filter((o) => o.status === "Open").length || ""}
           </button>
           {[0,12].includes(page)&&<select className="period25" aria-label="Reporting period" value={period} onChange={e=>days(+e.target.value)}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select>}
-          {can("Receive")&&page<8&&!isMap&&<button className="primary action25" onClick={()=>open(page===3?"Receive package":"Create shipment")}><Plus/>{page===3?"Receive package":"Create Shipment"}</button>}
+          {can("Receive")&&page<8&&!isMap&&![0,1,2,3].includes(page)&&<button className="primary action25" onClick={()=>open("Create shipment")}><Plus/>Create Shipment</button>}
           <button className="profile" aria-label={"Dashboard view · "+activeRole} title="Dashboard view" onClick={() => open("Dashboard view")}>
             <span className="avatar">
               {activeRole.slice(0, 2).toUpperCase()}
@@ -2229,6 +2241,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
               <Accounts {...{ firm, session, load }} />
             </section>
           )}
+          {page === 9 && account.admin && <AccessRequests/>}
           {page === 9 && can("Team") && (
             <section id="team25" className="pad manage">
               <h3>
@@ -2492,13 +2505,8 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
               ))}
             </div>
           )}
-          {(page===0 || (page===12 && account.admin)) && <DashboardOverview
-            role={dashRole} firm={firm} account={account} data={data} moving={moving}
-            delivered={delivered} pending={pending} vehicles={vehicles} directory={directory} route={route} open={open}
-          />}
           {page === 12 && account.admin && (
             <>
-              <AccessRequests/>
               <section id="directory25">
                 <div className="bar">
                   <h3>Companies & individual agents</h3>
