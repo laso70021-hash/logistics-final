@@ -790,6 +790,7 @@ async function handleWithDb(req: Request, db: any) {
       const v = opts.find(
         (o) =>
           o.kind === "Vehicle" &&
+          o.detail.code !== "TRAILER" &&
           o.id === body.vehicle &&
           o.status === "Active",
       );

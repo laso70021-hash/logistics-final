@@ -181,3 +181,13 @@ console.log("Customer dashboard chooser and settings verified")
  }
  console.log("Interactive demos passed for all 14 roles, including resets, permissions and occupied bins")
 }
+{
+ const {sampleStore,previewRoles}=load("app/page.tsx")
+ for(const role of previewRoles){
+ const read=sampleStore(role,true),session=read(),firm=session.accounts[0]?.id
+ idx=0;values=firm?[read(firm),'','',read(firm).parcels,null]:[]
+ const result=render(react.createElement(firm?Workspace:Portal,{session,firm}))
+ assert(result.includes('summary25')&&result.includes('cards25'),role)
+ }
+ console.log('14 dashboard previews passed')
+}
