@@ -46,24 +46,14 @@ async function mappedUser(identity:any,one:any){
   return platformAdmin?{uid:identity.id,email:identity.email,kind:"PlatformAdmin",authSubject:identity.id,platformAdmin:true}:null;
 }
 
-export async function authenticate(req:Request,db:any,body:any,ownerEmail:string,nextMonth:(t:number)=>number,config:any,roles:Record<string,any>){
+export async function authenticate(req:Request,db:any,body:any,ownerEmail:string,nextMonth:(t:number)=>number,config:any){
   const now=Date.now();
   const sql=(query:string,...args:any[])=>args.length?db.prepare(query).bind(...args):db.prepare(query);
   const one=(query:string,...args:any[])=>sql(query,...args).first();
   const cookie=(req.headers.get("cookie")||"").split(/;\s*/).find(c=>c.startsWith(sessionName+"="))?.slice(sessionName.length+1);
   const hostId=req.headers.get("oai-authenticated-user-id");
   const hostMail=req.headers.get("oai-authenticated-user-email")?.trim().toLowerCase();
-  const sid=cookie&&cookie!=="restore"&&!cookie.startsWith("demo.")?hash(cookie):"";
-  const demoRoles=["Company","Agent","Customer",...Object.keys(roles).filter(r=>r!=="Owner")];
-  const demoKey=(role:string)=>role.toLowerCase().replaceAll(" ","-");
-  const scope="demo-"+hash(hostId||"").slice(0,20);
-  const demoUser=(role:string)=>{
-    const uid=scope+"-"+demoKey(role);
-    return {uid,email:uid+"@example.invalid",kind:["Company","Agent","Customer"].includes(role)?role:"Staff",demo:role};
-  };
-  const demoRole=demoRoles.find(r=>cookie==="demo."+demoKey(r));
-  const hostAdmin=async()=>!!(hostId&&hostMail&&await one("SELECT id FROM firms WHERE id='main' AND owner=?",hostId));
-  if(!body.auth&&demoRole)return await hostAdmin()?demoUser(demoRole):error("Administrator sign-in required.",403);
+  const sid=cookie&&cookie!=="restore"?hash(cookie):"";
   const legacySession=sid?await one("SELECT u.uid,u.email,u.kind FROM login_sessions s JOIN login_users u ON u.email=s.email AND u.version=s.version WHERE s.digest=? AND s.expires>?",sid,now):null;
   let neon=null;
   try{neon=await neonIdentity(req,config);}catch{return error("Neon Auth session is invalid or expired.",401);}
@@ -124,6 +114,7 @@ export async function authenticate(req:Request,db:any,body:any,ownerEmail:string
     const plan=String(body.plan||"");
     const providerFirm=typeof body.providerFirm==="string"?body.providerFirm:"";
     if(!kind||!name||!providerPlans.includes(plan))return error("Choose a provider type, business name, and plan.");
+    if(kind==="Company"&&plan==="Free")return error("The Free plan is available to Agents. Company access requires a paid plan.");
     const mapped=await one("SELECT uid FROM login_users WHERE email=? AND auth_subject=?",neon.email,neon.id);
     if(!mapped)return error("Finish customer sign-up before applying for provider access.",403);
     let existingFirm=null;
@@ -156,7 +147,7 @@ export async function authenticate(req:Request,db:any,body:any,ownerEmail:string
     if(!neon||!current||current.platformAdmin||current.email!==neon.email)return error("Sign in to your customer account first.",401);
     const code=hash(String(body.code||"").trim().toLowerCase());
     const request=await one("SELECT * FROM login_requests WHERE email=? AND purpose='provider' AND code=? AND expires>?",neon.email,code,now);
-    if(!request||!providerPlans.includes(request.plan))return invalid();
+    if(!request||!(request.kind==="Agent"||request.kind==="Company")||!providerPlans.includes(request.plan)||(request.kind==="Company"&&request.plan==="Free"))return invalid();
     const yearEnd=yearLater(now);
     let result;
     if(request.provider_firm){
@@ -179,7 +170,7 @@ export async function authenticate(req:Request,db:any,body:any,ownerEmail:string
 
   if(auth==="legacy_verify"){
     if(!validEmail)return error("Enter a valid email address.");
-    if(typeof password!=="string"||password.length>256||password.length<15)return error("Use a password of 15 to 256 characters.");
+    if(typeof password!=="string"||password.length>256||password.length<1)return error("Enter your password.");
     const ip=req.headers.get("cf-connecting-ip");
     const throttle=async(key:string,max:number)=>{
       const row=await one("INSERT INTO login_limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN expires<=? THEN 1 ELSE hits+1 END,expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING hits",hash(key),now+600000,now,now);
@@ -199,7 +190,7 @@ export async function authenticate(req:Request,db:any,body:any,ownerEmail:string
     if(!user)return error("No legacy warehouse account was found for this email.",404);
     if(user.auth_subject===neon.id)return send({ok:true});
     if(user.auth_subject)return error("This warehouse account is linked to a different Neon identity. Contact the administrator.",409);
-    if(typeof password!=="string"||password.length>256||password.length<15||!user.digest)return error("Sign in with your previous warehouse password to migrate this account.",401);
+    if(typeof password!=="string"||password.length>256||password.length<1||!user.digest)return error("Sign in with your previous warehouse password to migrate this account.",401);
     const actual=derive(password,user.salt);
     if(!timingSafeEqual(actual,Buffer.from(user.digest,"hex")))return error("Email or password is incorrect.",401);
     const result=await sql("UPDATE login_users SET auth_subject=? WHERE email=? AND auth_subject IS NULL",neon.id,user.email).run();

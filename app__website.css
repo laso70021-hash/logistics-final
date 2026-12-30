@@ -33,15 +33,9 @@ aside .brand .siteMark{width:76%;max-height:47px}
 .webFeatures,.webPrices{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
 .webFeatures>div{background:#f5f9fd;padding:36px;border-radius:21px}
 .webFeatures svg{color:#1265e3;width:32px;height:32px;margin-bottom:33px}
-.webEnd,.webDemo{background:#e8f5ff;border-radius:22px;padding:clamp(24px,4vw,64px);margin-top:30px}
+.webEnd{background:#e8f5ff;border-radius:22px;padding:clamp(24px,4vw,64px);margin-top:30px}
 .webEnd h2{font-size:clamp(26px,3vw,42px)}
 .webEnd a{flex-shrink:0}
-.webDemo{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:7%;margin:0 0 32px}
-.webDemo b{display:block;margin:24px 0 14px}
-.webBins{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
-.webBins button{display:grid;justify-items:center;padding:14px 3px;background:#c5f2dd;color:#005539;border:1px solid #9bdfbe}
-.webBins button.used{background:#ffe89f;color:#644007;border-color:#f6cd62}
-.webBins button[aria-pressed=true]{outline:2px solid #145ddd;outline-offset:2px}
 .webPrices{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
 .webPrices>div{padding:28px 18px;border:1px solid #dae5f1;border-radius:18px}
 .webPrices>div:nth-child(3){background:#0b2752;color:white}
@@ -94,7 +88,7 @@ aside .brand .siteMark{width:76%;max-height:47px}
 .webMenu.opened{display:grid;gap:0}
 .webMenu a{padding:14px}
 .webHero{max-width:80%;padding-bottom:33vw}
-.webFeatures,.webDemo{grid-template-columns:1fr;gap:24px}
+.webFeatures{grid-template-columns:1fr;gap:24px}
 .webPrices{grid-template-columns:repeat(2,minmax(0,1fr))}
 .webEnd{flex-direction:column;text-align:center}
 .signPage.brandAuth{grid-template-columns:1fr;min-height:100dvh;background:#f2f8ff}
@@ -130,7 +124,6 @@ aside .brand .siteMark{width:76%;max-height:47px}
 .webPrices strong{font-size:27px}
 .webFoot>div{gap:20px}
 .webFoot>div:first-child a:first-child{width:100%}
-.webSite .webBins button{padding:12px 1px;font-size:12px;gap:6px}
 .siteEdit{padding:10px}
 }
 .webSignature{display:flex;align-items:center;gap:9px}

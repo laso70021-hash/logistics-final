@@ -43,7 +43,10 @@ import {
   ScanLine,
   ArrowUpRight,
   Settings2,
+  LockKeyhole,
   LocateFixed,
+  ClipboardList,
+  Inbox,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import jsQR from "jsqr";
@@ -319,10 +322,6 @@ function sampleStore(role,rich=false){
 }
 const guestStore=guestRole && guestRole!=="all"?sampleStore(guestRole,true):null;
 async function request(firm: string = "", body: any = null, context: string = firm): Promise<any> {
-  if(guestRole){
-    if(!guestStore)throw Error("Choose a demo account.");
-    return guestStore(firm,body);
-  }
   const token=await neonAccessToken();
   const headers={ ...(body?{"Content-Type":"application/json"}:{}), ...(["Service","Join"].includes(body?.action)?{}:roleHeaders(context)), ...(token?{Authorization:"Bearer "+token}:{}) };
   let r = await fetch(
@@ -499,7 +498,7 @@ function AccessForm({initial="login",selected=""}){
       <form key={mode} onSubmit={submit}>
         <label>Email address<input value={email} type="email" name="email" required maxLength={200} autoComplete="username" placeholder="name@company.com" onChange={e=>setEmail(e.target.value)}/></label>
         {codeStep&&<label>One-time code<input autoComplete="one-time-code" name="code" required placeholder="Enter your code"/></label>}
-        {(mode==="login"||passwordStep)&&<label>{mode==="reset"||codeStep?"New password":"Password"}<input type="password" name="password" required minLength={15} maxLength={256} autoComplete={mode==="login"?"current-password":"new-password"}/>{passwordStep&&<small>At least 15 characters</small>}</label>}
+        {(mode==="login"||passwordStep)&&<label>{mode==="reset"||codeStep?"New password":"Password"}<input type="password" name="password" required minLength={mode==="login"?undefined:15} maxLength={256} autoComplete={mode==="login"?"current-password":"new-password"}/>{passwordStep&&<small>At least 15 characters</small>}</label>}
         {passwordStep&&<label>Confirm password<input type="password" name="confirm" required minLength={15} maxLength={256} autoComplete="new-password"/></label>}
         {problem&&<p role="alert">{problem}</p>}
         <button disabled={busy} className="primary">{busy?"Please wait…":({login:"Sign in",register:"Create customer account",forgot:"Email me a secure link",activate:"Activate and sign in",reset:"Save new password"})[mode]}<ArrowRight size={17}/></button>
@@ -683,9 +682,7 @@ export function WarehouseApp() {
   }
   useEffect(() => {
     const query=new URLSearchParams(window.location.search);
-    if(guestRole==="all"){save({preview:true});return}
-    if(guestRole)load();
-    else if(query.has("login"))showLogin(true);
+    if(query.has("login"))showLogin(true);
     else if(query.has("gateway"))request("",{auth:"gateway"}).then(()=>window.location.replace("/dashboard")).catch(()=>showLogin(true));
     else load();
     function restore(e){if(e.persisted)window.location.reload()}
@@ -695,7 +692,6 @@ export function WarehouseApp() {
   if(session?.preview && guestRole==="all")return previewParam==="Super Admin"?<AdminPreview/>:<DemoAccounts guest/>;
   if(needsLogin)return <AccessForm/>;
   if(!session && !message)return <WarehouseLoader/>;
-  if(session?.admin && new URLSearchParams(location.search).has("demo"))return <DemoAccounts/>;
   if (customer && session)
     return <Portal session={session} enter={async id=>{roleSelections.clear();await load(id);setReturning(false);view(false)}} load={load} back={(picker=false) => {setReturning(picker===true);view(false)}} />;
   if (firm)
@@ -1006,6 +1002,8 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
   const [scanned, setScanned] = state("");
   const [cardDraft, setCardDraft] = state<any>(null);
   const [fleetMode,setFleetMode]=state("Fleet");
+  const [receivingDraft, setReceivingDraft] = state<any>(null);
+
   const refreshSequence=useRef(0);
   async function refresh() {
     const ticket=++refreshSequence.current;
@@ -1020,7 +1018,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
       set(v.parcels);
       update(v);
       block("");
-      connect(session.preview?"Demo":"Live");
+      connect("Live");
     } catch (e) {
       if(ticket!==refreshSequence.current)return;
       block(e.message);
@@ -1069,18 +1067,6 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     [picked, mark] = state<string[]>([]);
   useEffect(() => {
     if (!watch) return;
-    if(session.preview){
-      let i=0,closed=false;
-      const tick=async()=>{
-        try{
-          await request(firm,{action:"GPS",id:watch,lat:-6.81+0.019*i,lng:39.28-0.036*i});
-          i=(i+1)%11;
-          if(!closed)await refresh();
-        }catch{if(!closed)track("")}
-      };
-      tick();const timer=setInterval(tick,4000);
-      return ()=>{closed=true;clearInterval(timer)};
-    }
     if (!navigator.geolocation) {
       tell("Location is not supported on this device.");
       track("");
@@ -1319,6 +1305,33 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     choose("");
     query("");
   }
+  function assignReceiving(requestRow, item) {
+    setReceivingDraft({ request: requestRow, item });
+    error("");
+    show("Assign verified package");
+  }
+  async function submitReceiving(payload) {
+    if (busy) return;
+    wait(true); error("");
+    try {
+      const result = await request(firm, { action: "SubmitReceivingRequest", ...payload });
+      await refresh(); show(""); setScanned("");
+      tell("Receiving request " + result.number + " submitted");
+      setTimeout(() => tell(""), 3500);
+    } catch (e) { error(e.message || "Could not submit the receiving request."); }
+    finally { wait(false); }
+  }
+  async function receivingStep(action, payload) {
+    if (busy) return;
+    wait(true); error("");
+    try {
+      const result = await request(firm, { action, ...payload });
+      await refresh(); show(""); setReceivingDraft(null);
+      tell(result.grn ? "Signed GRN " + result.grn + " created" : "Receiving request updated");
+      setTimeout(() => tell(""), 3500);
+    } catch (e) { error(e.message || "Could not update this receiving request."); }
+    finally { wait(false); }
+  }
   async function submit(e) {
     e.preventDefault();
     wait(true);
@@ -1487,7 +1500,12 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
       {a.spot ? (
         <>
           {can("Store") && (
-            <button className="primary" onClick={() => open("Move package", a)}>
+            <button className="primary" onClick={() => {
+              const requestRow=account.receivingRequests?.find(r=>r.items?.some(i=>i.package_id===a.id));
+              const item=requestRow?.items?.find(i=>i.package_id===a.id);
+              if(requestRow&&item&&["Accepted","Partially accepted"].includes(item.status))assignReceiving(requestRow,item);
+              else open("Move package", a);
+            }}>
               Move package
             </button>
           )}
@@ -1501,7 +1519,12 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         !["Registered", "Picked up", "Delivered", "Dispatched"].includes(
           a.status,
         ) && (
-          <button disabled={!free.length} onClick={() => open("Put away", a)}>
+          <button disabled={!free.length} onClick={() => {
+            const requestRow=account.receivingRequests?.find(r=>r.items?.some(i=>i.package_id===a.id));
+            const item=requestRow?.items?.find(i=>i.package_id===a.id);
+            if(requestRow&&item&&["Accepted","Partially accepted"].includes(item.status))assignReceiving(requestRow,item);
+            else open("Put away", a);
+          }}>
             Put away
           </button>
         )
@@ -1533,7 +1556,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         {problem && <Accounts {...{ session, firm, load }} />}
       </section>
     );
-  const logo=session.preview ? account.demoLogo||"" : account.logo ? "/api/store?firm="+encodeURIComponent(firm)+"&logo="+account.logo : "";
+  const logo=account.logo ? "/api/store?firm="+encodeURIComponent(firm)+"&logo="+account.logo : "";
   const logoImage=logo ? <img className="businessLogo" src={logo} alt={account.name}/> : null;
   const roles = [
     "Viewer",
@@ -1727,6 +1750,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     "Fleet Maintenance",
     "Live Tracking",
     "Document Center",
+    "Incoming Requests",
   ];
   const planIndex = Object.keys(plans).indexOf(account.effective);
   const editAccount = (mode) => {
@@ -1799,10 +1823,10 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
       {label}
     </button>
   );
-  const icons=[LayoutDashboard,Box,Package,ArrowDownToLine,Boxes,Users,History,ChartColumn,Building2,Users,CreditCard,ReceiptText,LayoutDashboard,Truck,Truck,PackageOpen,Truck,Map,CreditCard,Building2,Grid2X2,Grid2X2,Bell,Settings2,Users,ReceiptText,Settings2,LocateFixed,ReceiptText];
-  const navName=i=>({0:"Workspace overview",1:"Warehouse Map",2:activeRole==="Driver"?"My shipments":"Shipments",3:"Receiving & Putaway",4:"Transfers & Picking",5:"Customers",6:"Stock Movements",7:"Analytics",8:"Businesses",9:"Users & Permissions",10:"Subscription",11:"Billing Admin",14:activeRole==="Driver"?"My deliveries":"Delivery Management",23:"Settings",24:"Service requests"}[i]||specials[i-12]);
+  const icons=[LayoutDashboard,Box,Package,ArrowDownToLine,Boxes,Users,History,ChartColumn,Building2,Users,CreditCard,ReceiptText,LayoutDashboard,Truck,Truck,PackageOpen,Truck,Map,CreditCard,Building2,Grid2X2,Grid2X2,Bell,Settings2,Users,ReceiptText,Settings2,LocateFixed,ReceiptText,Inbox];
+  const navName=i=>({0:"Workspace overview",1:"Warehouse Map",2:activeRole==="Driver"?"My shipments":"Shipments",3:"Receiving & Putaway",4:"Transfers & Picking",5:"Customers",6:"Stock Movements",7:"Reports & Analytics",8:"Businesses",9:"Users & Permissions",10:"Subscription",11:"Billing Admin",14:activeRole==="Driver"?"My deliveries":"Delivery Management",23:"Settings",24:"Service requests",29:"Incoming Requests"}[i]||specials[i-12]);
   const primary26=activeRole==="Super Admin"?[8,11,9,10,24,7]:[2,1,16,27,5,7,28,26,18,9,24,17];
-  const counts={1:inBin.length,2:data.length,3:pending.length,4:ready.length,5:new Set(data.map(a=>a.customer)).size,6:events.length,9:account.members.length,13:data.filter(a=>["Registered","Picked up"].includes(a.status)).length,14:delivered.length,15:records("Storage").length,16:vehicles.length,17:records("Route").length,18:data.filter(a=>a.d?.charge&&!a.d.paid).length,19:floors.length,20:8,21:records("Count").length,24:records("Support").filter(a=>a.status==="Open").length,25:records("Rate").length,27:moving.length};
+  const counts={1:inBin.length,2:data.length,3:pending.length,4:ready.length,5:new Set(data.map(a=>a.customer)).size,6:events.length,9:account.members.length,13:data.filter(a=>["Registered","Picked up"].includes(a.status)).length,14:delivered.length,15:records("Storage").length,16:vehicles.length,17:records("Route").length,18:data.filter(a=>a.d?.charge&&!a.d.paid).length,19:floors.length,20:8,21:records("Count").length,24:records("Support").filter(a=>a.status==="Open").length,25:records("Rate").length,27:moving.length,29:(account.receivingRequests||[]).filter(a=>["Pending Warehouse Verification","Arrived at Warehouse","Under Inspection"].includes(a.status)).length};
   const countNames={1:"In storage",2:activeRole==="Driver"?"Assigned shipments":"Shipments",3:"Awaiting putaway",4:"Ready for dispatch",6:"Movements",9:"Staff & invites",13:"Pickup queue",14:"Delivered",16:"Active vehicles",19:"Floors",20:"Racks per floor",24:"Open requests",25:"Rates",27:"In transit"};
   const tiles=links.filter(i=>Object.hasOwn(counts,i)).slice(0,4).map(i=>[countNames[i]||navName(i),counts[i],icons[i],i]);
   if(activeRole==="Accountant")tiles[0]=["Unpaid invoices",counts[18],ReceiptText,18];
@@ -1859,7 +1883,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                 }
                 onClick={() => track(watch ? "" : unit.id)}
               >
-                {watch ? "Stop sharing GPS" : guestRole?"Simulate GPS":"Share this device’s GPS"}
+                {watch ? "Stop sharing GPS" : "Share this device’s GPS"}
               </button>
               <form
                 onSubmit={(e) => {
@@ -2008,6 +2032,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
         <details className="more26" open={page!==dashboard&&!primary26.includes(page)&&![22,23].includes(page)}>
           <summary>More tools <ChevronDown/></summary>
         {can("Receive") && button("Create Shipment",Plus,()=>open("Create shipment"))}
+        {can("Receive") && button("Receive packages",Inbox,()=>open("Receive package"))}
         {(account.canScan || visible(1)) && button("QR Labels & Scanner",ScanLine,()=>open("Scan QR"))}
         {links.filter(i=>![dashboard,22,23,...primary26].includes(i)&&(i!==28||account.canPaper)).map(i=>line(i,icons[i],navName(i)))}
         {visible(1) && button("Racks & Bins",Layers,()=>{route(1);expand(true)})}
@@ -2110,8 +2135,8 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
               {[7,14,30,90].map(n=><option key={n} value={n}>Last {n} days</option>)}
             </select>
           </label>
-          {can("Receive") && page < 8 && <button className="primary headAction" onClick={()=>open(page===3?"Receive package":"Create shipment")}>
-            <Plus/>{page===3?"Receive package":"New shipment"}
+          {can("Receive") && ([0,1,2,3,29].includes(page)) && <button className="primary headAction" onClick={()=>open(page===3||page===29?"Receive package":"Create shipment")}>
+            <Plus/>{page===3||page===29?"Receive packages":"New shipment"}
           </button>}
           <button
             className="plain"
@@ -2148,7 +2173,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
           )}
           {watch && (
             <button onClick={() => track("")}>
-              {guestRole?"Simulating":"Sharing"} GPS for {watch} · Keep this page open · Stop sharing
+              Sharing GPS for {watch} · Keep this page open · Stop sharing
             </button>
           )}
 
@@ -2159,12 +2184,48 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
             </p>
           )}
           {err && !modal && <p className="notice">{err}</p>}
-          {[0,8,10].includes(page) && accountBar}
+          {(page===10 || (page===8 && !account.admin)) && accountBar}
           {page === 8 && (
-            <section className="pad manage">
-              <button className="primary" onClick={portal}>
-                Customer dashboard
-              </button>
+            account.admin ? <section className="pad manage adminDirectory">
+              <div className="bar">
+                <h3>Companies & individual agents</h3>
+                <button onClick={() => route(11)}>Billing admin</button>
+              </div>
+              <div className="directoryTools">
+                <input aria-label="Search accounts" type="search" placeholder="Search name, owner, plan or ID" value={directorySearch} onChange={e=>findAccount(e.target.value)}/>
+                <select aria-label="Account type" value={kindFilter} onChange={e=>filterKind(e.target.value)}>
+                  <option value="All">All types</option><option>Company</option><option>Agent</option>
+                </select>
+                <select aria-label="Account status" value={stateFilter} onChange={e=>filterState(e.target.value)}>
+                  <option value="All">All statuses</option><option>Active</option><option>Suspended</option>
+                </select>
+                <small>{accountRows.length} of {directory.length} accounts</small>
+              </div>
+              <div className="scroll">
+                <table>
+                  <thead><tr>{["Company","Type","Owner","Plan","Users","Shipments","Status","Actions"].map(v=><th key={v}>{v}</th>)}</tr></thead>
+                  <tbody>
+                    {!accountRows.length && <tr><td colSpan={8}>No accounts match these filters.</td></tr>}
+                    {accountRows.map(a=><tr key={a.id}>
+                      <td>{a.name}</td><td>{a.kind}</td><td>{a.contact}</td><td>{a.plan}</td><td>{a.seats}</td><td>{a.volume}</td>
+                      <td><span className={a.state==="Active"?"green":"yellow"}>{a.state}</span></td>
+                      <td><button onClick={async()=>{try{detail(await request(firm,{action:"Inspect",id:a.id}))}catch(e){error(e.message)}}}>View dashboard</button>
+                        {a.id!=="main"?<button className="primary" aria-label={"Manage "+a.name} onClick={()=>{setAccountDraft({...a,billingEmail:a.contact,...a.profile});open("Manage account")}}>Manage</button>:<small>Platform account</small>}
+                      </td>
+                    </tr>)}
+                  </tbody>
+                </table>
+              </div>
+              {inspect && <section className="pad manage adminInspection">
+                <h3>{inspect.target.name} · {inspect.target.plan}</h3>
+                <p>{inspect.target.contact} · {inspect.items.length} shipments · {new Set(inspect.items.map(a=>a.customer)).size} customers · {inspect.items.filter(a=>a.spot).length} occupied · {inspect.branches.length+1} locations</p>
+                <h3>Users</h3><p>{inspect.target.contact} · Owner</p>
+                {inspect.staff.map(a=><p key={a.email}>{a.email} · {a.role}</p>)}
+                <h3>Recent shipments</h3>{inspect.items.slice(0,20).map(a=><p key={a.id}>{a.id} · {a.customer} · {a.status}</p>)}
+                <h3>Audit log</h3>{inspect.history.map((a,i)=><p key={i}>{fmt(a.stamp)} · {a.detail} · {a.actor}</p>)}
+              </section>}
+            </section> : <section className="pad manage">
+              <button className="primary" onClick={portal}>Customer dashboard</button>
               <Accounts {...{ firm, session, load }} />
             </section>
           )}
@@ -2426,7 +2487,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                     {name}
                     <strong>{n}</strong>
                   </div>
-                  {[0, 1, 7, 12].includes(page) && kline(k)}
+                  {[0, 1, 2, 7, 12].includes(page) && kline(k)}
                 </button>
               ))}
             </div>
@@ -2826,6 +2887,14 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
             </section>
           )}
           {page === 28 && account.canPaper && <DocumentCenter {...{firm,account,logo,data,finance}}/>}
+          {page === 29 && <ReceivingCenter
+            requests={account.receivingRequests||[]} email={account.email} canVerify={can("Verify")} canStore={can("Store")}
+            onReceive={()=>{setScanned("");setReceivingDraft(null);open("Receive package");}}
+            onArrive={requestRow=>receivingStep("ConfirmReceivingArrival",{requestId:requestRow.id,revision:requestRow.revision})}
+            onInspect={requestRow=>receivingStep("StartReceivingInspection",{requestId:requestRow.id,revision:requestRow.revision})}
+            onVerify={requestRow=>{setReceivingDraft({request:requestRow});error("");show("Inspect receiving request");}}
+            onPutaway={assignReceiving}
+          />}
           {page === 23 && (
             <section className="pad manage">
               <h3>{account.name}</h3>
@@ -3529,6 +3598,44 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                   {err && <p role="alert">{err}</p>}
                   <div className="accountButtons"><button type="button" disabled={busy} onClick={()=>show("")}>Cancel</button><button className="deleteForever" disabled={busy}>Permanently delete account</button></div>
                 </form>
+              ) : modal === "Receive package" ? (
+                <ReceivingWizard
+                  key={scanned||"new"}
+                  initialId={scanned}
+                  warehouses={floors}
+                  busy={busy}
+                  error={err}
+                  onCancel={()=>show("")}
+                  onSubmit={submitReceiving}
+                />
+              ) : modal === "Inspect receiving request" && receivingDraft?.request ? (
+                <ReceivingInspection
+                  requestRow={receivingDraft.request}
+                  busy={busy}
+                  error={err}
+                  onCancel={()=>show("")}
+                  onSubmit={payload=>receivingStep("VerifyReceivingRequest",{
+                    requestId:receivingDraft.request.id,
+                    revision:receivingDraft.request.revision,
+                    ...payload,
+                  })}
+                />
+              ) : modal === "Assign verified package" && receivingDraft?.request && receivingDraft?.item ? (
+                <PutawayForm
+                  requestRow={receivingDraft.request}
+                  item={receivingDraft.item}
+                  available={base.map(c=>receivingDraft.request.warehouse==="WH001-F01"?c:receivingDraft.request.warehouse+"/"+c)
+                    .filter(c=>!data.some(p=>p.spot===c))
+                    .map(c=>toFullBinCode(c,receivingDraft.request.warehouse))}
+                  busy={busy}
+                  error={err}
+                  onCancel={()=>show("")}
+                  onSubmit={spot=>receivingStep("AssignPutaway",{
+                    id:receivingDraft.item.package_id,
+                    requestId:receivingDraft.request.id,
+                    spot,
+                  })}
+                />
               ) : modal === "Bin information" && cardDraft ? (
                 <form className="binForm" onSubmit={e=>{
                   e.preventDefault();
@@ -3559,7 +3666,7 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
                     if (a) open("Package details",a);
                     else if (c && visible(1)) locate(c);
                     else if(can("Receive") && /^[A-Z0-9_-]{1,40}$/.test(v) && !/^WH[0-9]{3}-F[0-9]{2}-A-/.test(v)){
-                      open("Receive package");setScanned(v);
+                      setScanned(v);setReceivingDraft(null);open("Receive package");
                     }
                     else {
                       tell("No matching package or box");
@@ -3812,6 +3919,133 @@ function Workspace({ firm, session, load, portal, switchRole, showPicker }) {
     </>
   );
 }
+function toFullBinCode(code, warehouse) {
+  const short=String(code).split("/").pop();
+  const match=/^(R0[1-8])-B(0[1-9]|1[012])$/.exec(short);
+  if(!match)return "";
+  const index=Number(match[2])-1;
+  const level=Math.floor(index/3)+1;
+  const bin=index%3+1;
+  return warehouse+"-A-"+match[1]+"-L0"+level+"-B0"+bin;
+}
+
+function ReceivingWizard({initialId="",warehouses=[],busy=false,error="",onCancel,onSubmit}) {
+  const [step,setStep]=state(0);
+  const [warehouse,setWarehouse]=state(warehouses[0]?.code||"WH001-F01");
+  const [customer,setCustomer]=state({name:"",customerId:"",phone:"",email:"",address:"",city:""});
+  const [sender,setSender]=state({name:"",phone:"",pickupLocation:""});
+  const [receiver,setReceiver]=state({name:"",phone:"",address:"",city:""});
+  const [serviceType,setServiceType]=state("Warehouse storage only");
+  const [expectedArrival,setExpectedArrival]=state("");
+  const [priority,setPriority]=state("Normal");
+  const [instructions,setInstructions]=state("");
+  const [items,setItems]=state([{id:initialId,contents:"",quantity:1,weight:"",volume:0,category:"General",condition:"Good",notes:""}]);
+  const updateItem=(index,key,value)=>setItems(rows=>rows.map((row,i)=>i===index?{...row,[key]:value}:row));
+  const addItem=()=>setItems(rows=>rows.length>=50?rows:[...rows,{id:"",contents:"",quantity:1,weight:"",volume:0,category:"General",condition:"Good",notes:""}]);
+  const removeItem=index=>setItems(rows=>rows.length===1?rows:rows.filter((_,i)=>i!==index));
+  function input(setter,values,key,label,props={}) {
+    return <label>{label}<input {...props} value={values[key]} onChange={e=>setter({...values,[key]:e.target.value})}/></label>;
+  }
+  function submit(e){
+    e.preventDefault();
+    onSubmit({warehouse,customerInfo:customer,sender,receiver,serviceType,expectedArrival,priority,instructions,
+      items:items.map(i=>({...i,name:i.contents,quantity:Number(i.quantity),weight:Number(i.weight),volume:Number(i.volume||0)}))});
+  }
+  return <form className="receiveWizard" onSubmit={submit}>
+    <div className="receiveSteps">{["Request", "Packages", "Handover"].map((label,i)=><button type="button" key={label} aria-current={step===i?"step":undefined} onClick={()=>setStep(i)}><span>{i+1}</span>{label}</button>)}</div>
+    {step===0&&<div className="receiveFields">
+      <h3>Customer and destination</h3>
+      {input(setCustomer,customer,"name","Customer or company",{required:true,maxLength:90,autoFocus:true})}
+      <div className="receiveTwo">{input(setCustomer,customer,"customerId","Customer ID",{maxLength:60})}{input(setCustomer,customer,"phone","Customer phone",{type:"tel",maxLength:40})}</div>
+      {input(setCustomer,customer,"email","Customer email",{type:"email",maxLength:254})}
+      {input(setCustomer,customer,"address","Customer address",{maxLength:180})}
+      <div className="receiveTwo"><label>Warehouse and floor<select value={warehouse} onChange={e=>setWarehouse(e.target.value)}>{warehouses.map(w=><option key={w.code} value={w.code}>{w.code} · {w.name}</option>)}</select></label><label>Service<select value={serviceType} onChange={e=>setServiceType(e.target.value)}><option>Warehouse storage only</option><option>Pickup and storage</option><option>Cross-docking</option><option>Storage and delivery</option></select></label></div>
+    </div>}
+    {step===1&&<div className="receiveFields">
+      <div className="bar"><h3>Expected packages</h3><button type="button" onClick={addItem} disabled={items.length>=50}>Add package</button></div>
+      {items.map((item,index)=><fieldset className="receiveItem" key={index}><legend>Package {index+1}</legend>
+        <div className="receiveTwo">{<label>Package ID<input value={item.id} maxLength={40} placeholder="PKG-1042" onChange={e=>updateItem(index,"id",e.target.value.toUpperCase())}/></label>}{<label>Contents<input required value={item.contents} maxLength={90} placeholder="Office supplies" onChange={e=>updateItem(index,"contents",e.target.value)}/></label>}</div>
+        <div className="receiveThree"><label>Quantity<input type="number" min="1" max="100000" required value={item.quantity} onChange={e=>updateItem(index,"quantity",e.target.value)}/></label><label>Weight (kg)<input type="number" min=".001" step=".001" max="100000" required value={item.weight} onChange={e=>updateItem(index,"weight",e.target.value)}/></label><label>Volume (m³)<input type="number" min="0" step=".001" max="1000" value={item.volume} onChange={e=>updateItem(index,"volume",e.target.value)}/></label></div>
+        <div className="receiveTwo"><label>Category<input value={item.category} maxLength={60} onChange={e=>updateItem(index,"category",e.target.value)}/></label><label>Condition on arrival<input value={item.condition} maxLength={40} onChange={e=>updateItem(index,"condition",e.target.value)}/></label></div>
+        {items.length>1&&<button type="button" className="dangerLink" onClick={()=>removeItem(index)}>Remove package</button>}
+      </fieldset>)}
+    </div>}
+    {step===2&&<div className="receiveFields">
+      <h3>Handover details</h3>
+      <div className="receiveTwo">{input(setter=>setSender(setter),sender,"name","Sender name",{maxLength:90})}{input(setter=>setSender(setter),sender,"phone","Sender phone",{type:"tel",maxLength:40})}</div>
+      {input(setter=>setSender(setter),sender,"pickupLocation","Pickup location or address",{maxLength:180})}
+      <div className="receiveTwo">{input(setter=>setReceiver(setter),receiver,"name","Receiving contact",{maxLength:90})}{input(setter=>setReceiver(setter),receiver,"phone","Receiving phone",{type:"tel",maxLength:40})}</div>
+      <div className="receiveTwo"><label>Expected arrival<input type="datetime-local" value={expectedArrival} onChange={e=>setExpectedArrival(e.target.value)}/></label><label>Priority<select value={priority} onChange={e=>setPriority(e.target.value)}><option>Normal</option><option>High</option><option>Urgent</option></select></label></div>
+      <label>Delivery address or destination<input value={receiver.address} maxLength={180} onChange={e=>setReceiver({...receiver,address:e.target.value})}/></label>
+      <label>Instructions<textarea rows={3} maxLength={500} value={instructions} onChange={e=>setInstructions(e.target.value)}/></label>
+      <div className="receiveSummary"><b>{customer.name||"Customer"}</b><span>{warehouse} · {serviceType}</span><span>{items.length} package(s) · {items.reduce((sum,item)=>sum+(Number(item.weight)||0),0).toFixed(2)} kg expected</span></div>
+    </div>}
+    {error&&<p role="alert" className="receiveError">{error}</p>}
+    <div className="receiveActions"><button type="button" disabled={busy} onClick={onCancel}>Cancel</button>{step>0&&<button type="button" disabled={busy} onClick={()=>setStep(step-1)}>Back</button>}{step<2?<button type="button" className="primary" disabled={busy||step===0&&!customer.name.trim()} onClick={()=>setStep(step+1)}>Continue</button>:<button className="primary" disabled={busy||!customer.name.trim()||items.some(item=>!item.contents.trim()||!(Number(item.weight)>0))}>{busy?"Submitting…":"Submit receiving request"}</button>}</div>
+  </form>;
+}
+
+function SignaturePad({onChange}) {
+  const canvas=useRef<HTMLCanvasElement|null>(null), drawing=useRef(false), ink=useRef(false);
+  const [hasInk,setHasInk]=state(false);
+  function point(e){const rect=canvas.current!.getBoundingClientRect();return {x:(e.clientX-rect.left)*canvas.current!.width/rect.width,y:(e.clientY-rect.top)*canvas.current!.height/rect.height};}
+  function down(e){e.preventDefault();const c=canvas.current,ctx=c?.getContext("2d");if(!c||!ctx)return;drawing.current=true;c.setPointerCapture(e.pointerId);const p=point(e);ctx.beginPath();ctx.arc(p.x,p.y,1.5,0,Math.PI*2);ctx.fillStyle="#102440";ctx.fill();ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineWidth=3;ctx.lineCap="round";ctx.lineJoin="round";ctx.strokeStyle="#102440";ink.current=true;setHasInk(true);onChange(c.toDataURL("image/png"));}
+  function move(e){if(!drawing.current)return;const ctx=canvas.current?.getContext("2d");if(!ctx)return;const p=point(e);ctx.lineTo(p.x,p.y);ctx.stroke();onChange(canvas.current!.toDataURL("image/png"));}
+  function clear(){const c=canvas.current,ctx=c?.getContext("2d");if(c&&ctx)ctx.clearRect(0,0,c.width,c.height);ink.current=false;setHasInk(false);onChange("");}
+  return <div className="signatureWrap"><canvas ref={canvas} width={680} height={180} aria-label="Draw warehouse verifier signature" onPointerDown={down} onPointerMove={move} onPointerUp={()=>drawing.current=false} onPointerCancel={()=>drawing.current=false}/><div><span>Sign above with a finger or mouse</span><button type="button" onClick={clear} disabled={!hasInk}>Clear signature</button></div></div>;
+}
+
+function ReceivingInspection({requestRow,busy=false,error="",onCancel,onSubmit}) {
+  const [reports,setReports]=state(requestRow.items.map(item=>({packageId:item.package_id,actualQuantity:item.expected_quantity,acceptedQuantity:item.expected_quantity,actualWeight:item.expected_weight,condition:item.expected.condition||"Good",discrepancy:"",notes:""})));
+  const [signature,setSignature]=state("");
+  const [confirmed,setConfirmed]=state(false);
+  const [comments,setComments]=state("");
+  function patch(index,key,value){setReports(rows=>rows.map((row,i)=>i===index?{...row,[key]:value}:row));}
+  return <form className="receiveWizard" onSubmit={e=>{e.preventDefault();onSubmit({items:reports,signature,confirmed,comments});}}>
+    <div className="receiveSummary"><b>{requestRow.number} · {requestRow.detail.customerInfo.name}</b><span>{requestRow.warehouse} · {requestRow.items.length} expected packages</span></div>
+    <div className="inspectionList">{requestRow.items.map((item,index)=><fieldset className="receiveItem" key={item.package_id}><legend>{item.package_id} · {item.expected.contents}</legend>
+      <small>Expected {item.expected_quantity} units · {item.expected_weight} kg · {item.expected.condition||"Condition not specified"}</small>
+      <div className="receiveThree"><label>Actual quantity<input type="number" min="0" max="100000" value={reports[index].actualQuantity} onChange={e=>patch(index,"actualQuantity",Number(e.target.value))}/></label><label>Accepted quantity<input type="number" min="0" max="100000" value={reports[index].acceptedQuantity} onChange={e=>patch(index,"acceptedQuantity",Number(e.target.value))}/></label><label>Actual weight (kg)<input type="number" min="0" step=".001" value={reports[index].actualWeight} onChange={e=>patch(index,"actualWeight",Number(e.target.value))}/></label></div>
+      <div className="receiveTwo"><label>Condition<input maxLength={40} value={reports[index].condition} onChange={e=>patch(index,"condition",e.target.value)}/></label><label>Discrepancy or damage notes<input maxLength={300} value={reports[index].discrepancy} onChange={e=>patch(index,"discrepancy",e.target.value)} placeholder="Required when actuals differ"/></label></div>
+    </fieldset>)}</div>
+    <label>Inspection notes<textarea rows={3} maxLength={1000} value={comments} onChange={e=>setComments(e.target.value)}/></label>
+    <label className="acknowledge"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} required/>I inspected the packages, recorded actuals and confirm the result.</label>
+    <label>Warehouse manager signature</label><SignaturePad onChange={setSignature}/>
+    {error&&<p role="alert" className="receiveError">{error}</p>}
+    <div className="receiveActions"><button type="button" disabled={busy} onClick={onCancel}>Cancel</button><button className="primary" disabled={busy||!signature||!confirmed}>{busy?"Saving signed inspection…":"Sign inspection and generate GRN"}</button></div>
+  </form>;
+}
+
+function PutawayForm({requestRow,item,available=[],busy=false,error="",onCancel,onSubmit}) {
+  const [spot,setSpot]=state(available[0]||"");
+  return <form className="receiveWizard" onSubmit={e=>{e.preventDefault();onSubmit(spot);}}>
+    <div className="receiveSummary"><b>{item.package_id} · {item.expected.contents}</b><span>{requestRow.number} · accepted {item.accepted_quantity} · {item.actual_weight} kg</span></div>
+    <label>Scan or select destination bin<select required value={spot} onChange={e=>setSpot(e.target.value)}><option value="">Select an available bin</option>{available.map(code=><option key={code}>{code}</option>)}</select></label>
+    <p>Placement is saved to the warehouse map and inventory history. Bin weight, volume and package limits are checked before saving.</p>
+    {error&&<p role="alert" className="receiveError">{error}</p>}
+    <div className="receiveActions"><button type="button" disabled={busy} onClick={onCancel}>Cancel</button><button className="primary" disabled={busy||!spot}>{busy?"Saving placement…":"Confirm physical placement"}</button></div>
+  </form>;
+}
+
+function ReceivingCenter({requests=[],email="",canVerify=false,canStore=false,onReceive,onArrive,onInspect,onVerify,onPutaway}) {
+  const [filter,setFilter]=state("Active");
+  const visible=requests.filter(row=>filter==="All"?true:filter==="Active"?["Pending Warehouse Verification","Arrived at Warehouse","Under Inspection","Verified","Partially accepted","Awaiting putaway"].includes(row.status):filter===row.status);
+  const badge=status=>"requestBadge "+(status==="Verified"||status==="In storage"?"success":status==="Rejected"?"danger":status.includes("Inspection")||status.includes("putaway")?"info":"pending");
+  return <section className="receivingCenter">
+    <div className="receivingIntro"><div><span className="eyebrow">WAREHOUSE HANDOVER</span><h2>Incoming requests</h2><p>Track each arrival from submission through signed verification and bin placement.</p></div><button className="primary" onClick={onReceive}><Plus/>Receive packages</button></div>
+    <div className="receivingStats">{[["Awaiting arrival",requests.filter(r=>r.status==="Pending Warehouse Verification").length],["Under inspection",requests.filter(r=>r.status==="Under Inspection"||r.status==="Arrived at Warehouse").length],["Awaiting putaway",requests.reduce((sum,r)=>sum+r.items.filter(i=>["Accepted","Partially accepted"].includes(i.status)&&!i.bin).length,0)],["Signed GRNs",requests.filter(r=>r.inspection_id).length]].map(([name,count])=><div key={name}><small>{name}</small><strong>{count}</strong></div>)}</div>
+    <section className="receiveQueue"><div className="bar"><h3>Receiving queue</h3><select value={filter} onChange={e=>setFilter(e.target.value)}><option>Active</option><option>All</option>{[...new Set(requests.map(r=>r.status))].map(s=><option key={s}>{s}</option>)}</select></div>
+      {!visible.length?<div className="receiveEmpty"><Inbox/><b>No receiving requests in this view</b><span>Submitted requests and warehouse updates appear here.</span></div>:visible.map(row=><article className="requestCard" key={row.id}>
+        <div className="requestHead"><div><b>{row.number}</b><small>{row.detail.customerInfo.name} · {row.warehouse} · {row.items.length} package(s)</small></div><span className={badge(row.status)}>{row.status}</span></div>
+        <div className="requestMeta"><span>Submitted {fmt(row.created)} by {row.submitted_email===email?"you":row.submitted_email}</span>{row.detail.expectedArrival&&<span>Arrival {row.detail.expectedArrival}</span>}{row.inspection_id&&<span>Signed inspection saved</span>}</div>
+        <div className="requestPackages">{row.items.map(item=><div className="requestPackage" key={item.package_id}><div><b>{item.package_id}</b><span>{item.expected.contents} · expected {item.expected_quantity} · {item.expected_weight} kg</span></div><span className={badge(item.status)}>{item.status}</span>{canStore&&["Accepted","Partially accepted"].includes(item.status)&&<button onClick={()=>onPutaway(row,item)}>{item.bin?"Move bin":"Put away"}</button>}</div>)}</div>
+        {canVerify&&row.submitted_email!==email&&<div className="requestActions">{row.status==="Pending Warehouse Verification"&&<button onClick={()=>onArrive(row)}>Confirm arrival</button>}{["Pending Warehouse Verification","Arrived at Warehouse"].includes(row.status)&&<button className="primary" onClick={()=>onInspect(row)}>{row.status==="Arrived at Warehouse"?"Start inspection":"Inspect now"}</button>}{row.status==="Under Inspection"&&<button className="primary" onClick={()=>onVerify(row)}>Record actuals and sign</button>}{row.inspection_id&&<span>GRN generated · signed record retained</span>}</div>}
+        {!canVerify&&row.status==="Pending Warehouse Verification"&&<div className="requestWait">Waiting for warehouse manager to confirm arrival.</div>}
+      </article>)}
+    </section>
+  </section>;
+}
+
 function Scanner({ found }) {
   const [err, setErr] = state("");
   const latest=useRef(found);
@@ -4140,7 +4374,7 @@ function RouteView({firm,id,gps,from,to,large,onTime}){
   return <div className={"routePanel globalMap"+(full?" fullscreen":"")}>
     <MapboxTrackingMap {...{view,gps,full,resize}}/>
     <div className="mapReadout">
-      <div><b>{guestRole?"Simulated route · ":""}{gps?(Date.now()-gps.t<90000?(guestRole?"Demo GPS":"Live GPS"):"Last GPS")+" · "+fmt(gps.t):"Planned route · No GPS shared"}</b>
+      <div><b>{gps?(Date.now()-gps.t<90000?"Live GPS":"Last GPS")+" · "+fmt(gps.t):"Planned route · No GPS shared"}</b>
       <small>{loading?"Updating route…":route?(route.distance/1000).toFixed(1)+" km · "+journeyTime(route.duration)+" · ETA "+arrival(route.duration,view.stamp):!start||!to?"Both endpoints are required for an ETA.":"No road estimate. Check pickup and delivery addresses."}</small></div>
       <button disabled={loading} onClick={()=>again(n=>n+1)}>Refresh route</button>
     </div>
@@ -4221,7 +4455,7 @@ function DeliveryTracking({firm,data,open,watch,track,canShare}){
         <section className="tripInfo">
           <div className="tripTop"><b><Truck/>{d.vehicle||"Vehicle unassigned"}</b><button className="link" onClick={()=>open("Package details",active)}>Details</button></div>
           <small>{active.id} · {active.customer}</small>
-          {tab===1&&canShare&&<button className="tripShare" disabled={!!watch&&watch!==active.id} onClick={()=>track(watch?"":active.id)}><LocateFixed/>{watch===active.id?"Stop sharing GPS":watch?"Sharing on another trip":guestRole?"Simulate GPS":"Share this device’s GPS"}</button>}
+          {tab===1&&canShare&&<button className="tripShare" disabled={!!watch&&watch!==active.id} onClick={()=>track(watch?"":active.id)}><LocateFixed/>{watch===active.id?"Stop sharing GPS":watch?"Sharing on another trip":"Share this device’s GPS"}</button>}
           {d.driver&&<a href={"mailto:"+encodeURIComponent(d.driver)}>{d.driver}</a>}
           <div className="tripTabs">{["Activity","Upcoming trips"].map((s,i)=><button key={s} aria-pressed={panel===i} onClick={()=>show(panel===i?-1:i)}>{s}</button>)}</div>
           <div className="tripEvents" hidden={panel===-1}>{panel===0?JSON.parse(active.history).slice().reverse().map((h,i)=><div key={i}>{h.label}<small>{fmt(h.t)}</small></div>):upcoming.length?upcoming.map(a=><button className="link" key={a.id} onClick={()=>{search("");choose(0);select(a.id);show(0)}}>{a.id} · {a.d?.to||a.customer}</button>):<small>No upcoming trips assigned.</small>}</div>
@@ -4231,6 +4465,12 @@ function DeliveryTracking({firm,data,open,watch,track,canShare}){
 }
 function dashboardName(a,session){
   return (session.admin && a.id==="main"?"Super Admin":a.role==="Owner"?a.kind:a.role)+" dashboard";
+}
+function dashboardGreeting(email,fallback="Customer"){
+  const hour=Number(new Intl.DateTimeFormat("en-GB",{hour:"2-digit",hourCycle:"h23",timeZone:"Africa/Dar_es_Salaam"}).format(new Date()));
+  const time=hour<12?"Good morning":hour<17?"Good afternoon":"Good evening";
+  const name=String(email||"").split("@")[0].replace(/[._-]+/g," ").replace(/\b\w/g,letter=>letter.toUpperCase()).trim()||fallback;
+  return time+", "+name;
 }
 function ProviderAccess({session,load}){
   const [kind,setKind]=state("Agent"),[name,setName]=state(""),[plan,setPlan]=state("Free");
@@ -4275,12 +4515,15 @@ function ProviderAccess({session,load}){
       {application.status==="expired"&&<><p>This code expired before activation. Request a replacement code from the administrator.</p><button disabled={busy} onClick={replaceCode}>{busy?"Sending…":"Request replacement code"}</button></>}
     </>:<>
       {expired&&<p>Your {expired.kind} access ended on {date(expired.activationUntil)}. Request a renewal code for this workspace.</p>}
-      {!expired&&<p>Choose Company or Agent and a plan. Provider access lasts one year from code activation. The Free plan allows 3 shipments each month. Paid plans require payment confirmation, and activation codes are issued manually.</p>}
+      {!expired&&<p>Choose Agent for the Free plan, which allows 3 shipments each month. Company access requires a paid plan. Provider access lasts one year from activation; paid plans need payment confirmation and all activation codes are issued manually.</p>}
       <form onSubmit={apply}>
-        <label>Provider type<select value={kind} disabled={!!expired} onChange={e=>setKind(e.target.value)}><option>Company</option><option>Agent</option></select></label>
+        <label>Provider type<select value={kind} disabled={!!expired} onChange={e=>setKind(e.target.value)}>
+          <option value="Agent">Agent</option>
+          <option value="Company" disabled={plan==="Free"}>Company{plan==="Free"?" · 🔒 Paid plan required":""}</option>
+        </select>{plan==="Free"&&<small className="providerAccessLock"><LockKeyhole aria-hidden="true"/> Company access unlocks with a paid plan.</small>}</label>
         <label>{kind==="Company"?"Company name":"Agent name"}<input required maxLength={60} value={name} onChange={e=>setName(e.target.value)}/></label>
-        <label>Plan<select value={plan} onChange={e=>setPlan(e.target.value)}>
-          {Object.entries(plans).map(([name,terms])=><option key={name} value={name}>{name==="Enterprise"?"Enterprise · custom annual quote":name==="Free"?"Free · 3 shipments / month":money(terms.price*12)+" / year · "+terms.cap+" shipments / month"}</option>)}
+        <label>Plan<select value={plan} onChange={e=>{const next=e.target.value;setPlan(next);if(next==="Free"&&kind==="Company")setKind("Agent")}}>
+          {Object.entries(plans).map(([name,terms])=><option key={name} value={name} disabled={kind==="Company"&&name==="Free"}>{name==="Enterprise"?"Enterprise · custom annual quote":name==="Free"?"Free · 3 shipments / month · Agent only":money(terms.price*12)+" / year · "+terms.cap+" shipments / month"}</option>)}
         </select></label>
         <button className="primary" disabled={busy}>{busy?"Sending…":expired?"Request annual renewal code":"Apply for provider access"}</button>
       </form>
@@ -4288,146 +4531,297 @@ function ProviderAccess({session,load}){
     {message&&<p role="status">{message}</p>}{problem&&<p role="alert">{problem}</p>}
   </section>
 }
+function portalStatus(status){
+  const value=String(status||"").toLowerCase();
+  if(value.includes("deliver"))return "delivered";
+  if(value.includes("transit")||value.includes("dispatch")||value.includes("route"))return "transit";
+  if(value.includes("exception")||value.includes("fail")||value.includes("issue"))return "exception";
+  if(value.includes("pending")||value.includes("pickup")||value.includes("awaiting")||value.includes("putaway"))return "pending";
+  return "other";
+}
+function portalPendingPickup(status){
+  return /pending pickup|awaiting pickup|awaiting collection|pickup pending|ready for pickup/i.test(String(status||""));
+}
+function PortalStatus({status}){
+  return <span className={"portalStatus portalStatus-"+portalStatus(status)}><i/>{status||"Awaiting update"}</span>;
+}
+function PortalSparkline({values,color,label}){
+  const peak=Math.max(1,...values),step=180/Math.max(1,values.length-1);
+  const points=values.map((value,index)=>(index*step)+","+(32-(value/peak)*23)).join(" ");
+  return <svg className="portalSparkline" viewBox="0 0 180 38" role="img" aria-label={label}>
+    <polygon points={"0,36 "+points+" 180,36"} fill={color} opacity=".1"/>
+    <polyline points={points} fill="none" stroke={color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"/>
+    {values.map((value,index)=><circle key={index} cx={index*step} cy={32-(value/peak)*23} r="2.5" fill={color}/>)}
+  </svg>;
+}
+function PortalLineChart({values,days}){
+  const peak=Math.max(1,...values),step=390/Math.max(1,values.length-1);
+  const points=values.map((value,index)=>(36+index*step)+","+(137-(value/peak)*94)).join(" ");
+  const area="36,137 "+points+" 426,137";
+  return <svg className="portalLineChart" viewBox="0 0 460 180" preserveAspectRatio="none" role="img" aria-label={"Delivered shipments over the last "+days+" days"}>
+    {[0,1,2,3].map(index=><g key={index}>
+      <path d={"M36 "+(34+index*34)+" H426"} stroke="#e6e9ed" strokeWidth="1"/>
+      <text x="0" y={38+index*34}>{Math.round(peak*(3-index)/3)}</text>
+    </g>)}
+    <polygon points={area} fill="#f97328" opacity=".1"/>
+    <polyline points={points} fill="none" stroke="#f97328" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+    {values.map((value,index)=><circle key={index} cx={36+index*step} cy={137-(value/peak)*94} r="3.2" fill="#fff" stroke="#f97328" strokeWidth="2.5"/>)}
+    {values.map((value,index)=>{
+      const pointDate=new Date(Date.now()-((values.length-1-index)*days/7)*86400000);
+      return <text className="portalXAxisLabel" key={index} x={36+index*step} y="168" textAnchor="middle">{pointDate.toLocaleDateString("en-GB",{weekday:"short"})}</text>;
+    })}
+  </svg>;
+}
 function Portal({ session, back, load, enter }) {
   const [panel,selectPanel]=state(0),[drawer,showDrawer]=state(false);
-  const [msg, say] = state(""),
-    [term, search] = state(""),[joinBusy,setJoinBusy]=state(false);
+  const [msg,say]=state(""),[term,search]=state(""),[joinBusy,setJoinBusy]=state(false);
+  const [rangeDays,setRangeDays]=state(7),[trackingId,setTrackingId]=state("");
+  const searchRef=useRef(null);
+  const shipments=Array.isArray(session.mine)?session.mine:[];
+  const providers=Array.isArray(session.providers)?session.providers:[];
+  const requests=Array.isArray(session.requests)?session.requests:[];
+  const dayMs=86400000,now=Date.now();
+  const historyEvents=shipments.flatMap(item=>(Array.isArray(item.history)?item.history:[]).map((event,index)=>({
+    event,item,index,t:Number(event.t||item.created||0)
+  })));
+  const metricMatches=(key,entry)=>{
+    const label=String(entry.event?.label||"").toLowerCase();
+    if(key==="total")return entry.index===0;
+    if(key==="transit")return /dispatch|transit|route|out for delivery/.test(label);
+    if(key==="delivered")return /deliver/.test(label);
+    if(key==="pending")return entry.index===0&&portalPendingPickup(entry.item.status)||/pending pickup|awaiting pickup|awaiting collection|pickup pending|ready for pickup/.test(label);
+    return false;
+  };
+  const countPeriod=(key,offsetDays,periodDays)=>{
+    const end=now-offsetDays*dayMs,start=end-periodDays*dayMs;
+    if(key==="total")return shipments.filter(item=>Number(item.created||0)>=start&&Number(item.created||0)<end).length;
+    return historyEvents.filter(entry=>entry.t>=start&&entry.t<end&&metricMatches(key,entry)).length;
+  };
+  const metricSeries=key=>Array.from({length:7},(_,index)=>countPeriod(key,(6-index)*(rangeDays/7),rangeDays/7));
+  const metricSummary=key=>{
+    const current=countPeriod(key,0,rangeDays),previous=countPeriod(key,rangeDays,rangeDays);
+    if(!current&&!previous)return "No recent activity";
+    if(!previous)return current+" update"+(current===1?"":"s")+" in this period";
+    const change=Math.round(((current-previous)/previous)*100);
+    return (change>0?"↑ ":change<0?"↓ ":"")+Math.abs(change)+"% vs prior "+rangeDays+" days";
+  };
+  const matchShipment=item=>{
+    const query=term.trim().toLowerCase();
+    return !query||[item.id,item.product,item.status,item.detail?.from,item.detail?.to].some(value=>String(value||"").toLowerCase().includes(query));
+  };
+  const visibleShipments=shipments.filter(matchShipment);
+  const delivered=shipments.filter(item=>portalStatus(item.status)==="delivered");
+  const inTransit=shipments.filter(item=>portalStatus(item.status)==="transit");
+  const pending=shipments.filter(item=>portalStatus(item.status)==="pending");
+  const pendingPickup=shipments.filter(item=>portalPendingPickup(item.status));
+  const activeShipment=shipments.find(item=>portalStatus(item.status)!=="delivered")||shipments[0];
+  const trackKey=item=>item?item.firm+"|"+item.id:"";
+  const trackedShipment=shipments.find(item=>trackKey(item)===trackingId)||activeShipment;
+  const userName=String(session.email||"Customer").split("@")[0].replace(/[._-]+/g," ").replace(/\b\w/g,letter=>letter.toUpperCase());
+  const initials=userName.split(/\s+/).filter(Boolean).slice(0,2).map(part=>part[0]).join("").toUpperCase()||"CU";
+  const providerLabel=providers.length===1?providers[0].name:providers.length?providers.length+" providers":"Your shipments";
+  const todayLabel=new Date().toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+  const shipmentSummary=`${inTransit.length} shipment${inTransit.length===1?"":"s"} on the way · ${pendingPickup.length} awaiting pickup`;
+  const activity=[...historyEvents].sort((a,b)=>b.t-a.t).slice(0,30);
+  const destinations=new globalThis.Map();
+  shipments.forEach(item=>{const name=String(item.detail?.to||"").trim();if(name)destinations.set(name,(destinations.get(name)||0)+1)});
+  const destinationRows=[...destinations.entries()].sort((a,b)=>b[1]-a[1]).slice(0,4);
+  const donutSegments=[
+    ["Delivered",delivered.length,"#f97328"],
+    ["In transit",inTransit.length,"#356df3"],
+    ["Pending",pending.length,"#eeb544"],
+    ["Other",Math.max(0,shipments.length-delivered.length-inTransit.length-pending.length),"#343b46"],
+  ];
+  let donutPosition=0;
+  const donutStops=donutSegments.map(([name,count,color])=>{
+    const start=donutPosition;donutPosition+=count/Math.max(1,shipments.length)*100;
+    return color+" "+start+"% "+donutPosition+"%";
+  }).join(",");
+  const dateLabel=new Date().toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
+  const navItems=[
+    ["My shipments",1,Package],
+    ["Live tracking",5,Map],
+    ["Service requests",3,Truck],
+    ["Documents",6,ReceiptText],
+  ];
+  const headings=["Customer Dashboard","My shipments","Settings","Service requests","Dashboard view","Live tracking","Documents","Notifications"];
+  const select=(next)=>{selectPanel(next);showDrawer(false)};
+  useEffect(()=>{
+    const handleKey=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();searchRef.current?.focus()}};
+    window.addEventListener("keydown",handleKey);
+    const timer=setInterval(()=>load(),9000);
+    return ()=>{window.removeEventListener("keydown",handleKey);clearInterval(timer)};
+  },[]);
   async function join(invite){
     if(joinBusy)return;
     setJoinBusy(true);say("");
-    try{await request(invite.id,{action:"Join",id:invite.id});await load();}
+    try{await request(invite.id,{action:"Join",id:invite.id});await load()}
     catch(e){say(e.message)}finally{setJoinBusy(false)}
   }
-  useEffect(() => {
-    const h = setInterval(() => load(), 9000);
-    return () => clearInterval(h);
-  }, []);
-  return (
-    <>
-    <aside className={drawer?"nav25 open":"nav25"}>
-      <div className="brand"><Brand light/></div>
-      <DemoReturn session={session}/>
-      {session.admin&&session.accounts.some(a=>a.id==="main")&&<button onClick={()=>enter("main")}><LayoutDashboard/>Super Admin Dashboard</button>}
-      {["Customer dashboard","My shipments","Settings","Service requests"].map((name,i)=><button key={name} className={panel===i?"active":""} onClick={()=>{selectPanel(i);showDrawer(false)}}>{i===0?<LayoutDashboard/>:i===1?<Package/>:i===2?<Settings2/>:<Truck/>}{name}</button>)}
-      <button onClick={()=>{showDrawer(false);selectPanel(4)}}><UserRoundCog/>Dashboard view</button>
-      {session.preview?<button onClick={()=>window.location.assign("/login")}><ArrowRight/>Back to sign in</button>:<button onClick={signOut}><ArrowRight/>Sign out</button>}
+  const metrics=[
+    ["My shipments",shipments.length,Package,"total","#f97328","All shipments linked to your account"],
+    ["In transit",inTransit.length,Truck,"transit","#356df3","Currently on the move"],
+    ["Delivered",delivered.length,CheckCircle,"delivered","#109c61","Marked as delivered"],
+    ["Pending pickup",pendingPickup.length,Clock3,"pending","#f97328","Awaiting collection"],
+  ];
+  return <div className="customerPortal">
+    <aside className={"customerPortalSidebar"+(drawer?" isOpen":"")} aria-label="Customer navigation">
+      <div className="portalBrand"><Brand/></div>
+      <button className={"portalNavLink"+(panel===0?" isActive":"")} onClick={()=>select(0)}><LayoutDashboard/><span>Dashboard</span></button>
+      <div className="portalNavLabel">Workspace</div>
+      {navItems.map(([name,target,Icon])=><button key={name} className={"portalNavLink"+(panel===target?" isActive":"")} onClick={()=>select(target)}><Icon/><span>{name}</span>{name==="My shipments"&&shipments.length>0&&<small>{shipments.length}</small>}</button>)}
+      <div className="portalSidebarSpacer"/>
+      <button className={"portalNavLink portalSidebarAction"+(panel===7?" isActive":"")} onClick={()=>select(7)}><Bell/><span>Notifications</span>{activity.length>0&&<small>{Math.min(activity.length,99)}</small>}</button>
+      <button className={"portalNavLink portalSidebarAction"+(panel===2?" isActive":"")} onClick={()=>select(2)}><Settings2/><span>Settings</span></button>
+      <button className="portalSidebarAction" onClick={signOut}><ArrowRight/><span>Sign out</span></button>
     </aside>
-    {drawer && <div className="shade" onClick={()=>showDrawer(false)}/>}
-    <main className="ui25"><article className="portal">
-      <div className="title">
-        <button className="mobile" onClick={()=>showDrawer(true)}><Menu/></button>{panel===0?<Welcome32 session={session} role="Customer" data={session.mine}/>:<h1>{["Customer Dashboard","My shipments","Settings","Service requests","Dashboard view"][panel]}</h1>}
-        <button onClick={()=>selectPanel(4)}>Dashboard view</button>
-      </div>
-      {panel!==0&&<p>{session.email}</p>}
-      {panel===4 && <section className="pad rolePicker">
-        <h3>My dashboards</h3>
-        <div className="roleGrid">
-          <button onClick={()=>selectPanel(0)}><b>Customer dashboard</b><small>My shipments and settings</small></button>
-          {session.accounts.map(a=><button key={a.id} onClick={()=>enter(a.id)}><b>{dashboardName(a,session)}</b><small>{a.name} · {a.role}</small></button>)}
+    {drawer&&<button aria-label="Close navigation" className="customerPortalShade" onClick={()=>showDrawer(false)}/>}
+    <main className="customerPortalMain">
+      <div className="portalTopbar">
+        <div className="portalTitleGroup">
+          <button className="portalMobileMenu" aria-label="Open navigation" onClick={()=>showDrawer(true)}><Menu/></button>
+          <div><h1>{panel===0?dashboardGreeting(session.email,"Customer"):headings[panel]||"Customer dashboard"}</h1><p>{panel===0?shipmentSummary:<>{providerLabel}<span>/</span>{todayLabel}</>}</p></div>
         </div>
-        {!session.accounts.length && <p>Company, agent and staff dashboards appear here when access is granted.</p>}
-        {session.admin && <button onClick={()=>back(true)}>Switch role</button>}
-        <button onClick={()=>back(false)}>Accounts and invitations</button>
+        <div className="portalToolbar">
+          <label className="portalSearch"><Search/><input ref={searchRef} type="search" aria-label="Search shipments" placeholder="Search across workspace..." value={term} onChange={event=>search(event.target.value)}/><kbd>⌘ K</kbd></label>
+          <button className="portalIconButton" aria-label="Notifications" onClick={()=>select(7)}><Bell/>{activity.length>0&&<i/>}</button>
+          {panel===0&&<label className="portalPeriod"><Clock3/><select aria-label="Dashboard date range" value={rangeDays} onChange={event=>setRangeDays(Number(event.target.value))}><option value={7}>Last 7 days</option><option value={14}>Last 14 days</option><option value={30}>Last 30 days</option></select><ChevronDown/></label>}
+          <button className="portalRequestButton" onClick={()=>select(3)}><Plus/>Request service</button>
+        </div>
+      </div>
+      {panel===0&&<div className="portalDashboard">
+        <div className="portalMetricGrid">
+          {metrics.map(([label,value,Icon,key,color,note])=><button className="portalMetricCard" key={label} onClick={()=>select(key==="total"?1:key==="pending"?3:1)}>
+            <span className="portalMetricTop"><span>{label}</span><Icon/></span>
+            <strong>{value}</strong>
+            <span className="portalMetricNote">{metricSummary(key)}</span>
+            <PortalSparkline values={metricSeries(key)} color={color} label={label+" activity trend"}/>
+            <span className="portalMetricCaption">{note}</span>
+          </button>)}
+        </div>
+        <div className="portalOverviewGrid">
+          <section className="portalCard portalMapCard">
+            <div className="portalCardHeader">
+              <div className="portalCardHeading"><i className="portalLiveDot"/><div><h2>{activeShipment?"Track "+activeShipment.id:"Live shipment tracking"}</h2><p>{activeShipment?[activeShipment.detail?.from,activeShipment.detail?.to].filter(Boolean).join(" → ")||activeShipment.product:"Your active shipment route"}</p></div></div>
+              <button className="portalOutlineButton" onClick={()=>select(5)}>Full map<ArrowRight/></button>
+            </div>
+            <div className="portalMapFrame">
+              {activeShipment?<Geo firm={activeShipment.firm} id={activeShipment.id} gps={activeShipment.detail?.gps} from={activeShipment.detail?.from} to={activeShipment.detail?.to}/>:<div className="portalMapEmpty"><MapPin/><b>No shipments to track yet</b><span>Shipment routes will appear here when they are linked to your account.</span><button onClick={()=>select(1)}>View my shipments<ArrowRight/></button></div>}
+            </div>
+          </section>
+          <section className="portalCard portalRecentCard">
+            <div className="portalCardHeader"><h2>My shipments</h2><button className="portalTextButton" onClick={()=>select(1)}>View all<ArrowRight/></button></div>
+            <div className="portalRecentList">
+              {visibleShipments.slice(0,5).map(item=><button className="portalRecentShipment" key={item.firm+"|"+item.id} onClick={()=>{search(item.id);select(1)}}>
+                <span className={"portalShipmentIcon portalShipmentIcon-"+portalStatus(item.status)}><Package/></span>
+                <span className="portalShipmentCopy"><b>{item.id}</b><small>{item.product||"Shipment"}</small></span>
+                <PortalStatus status={item.status}/>
+              </button>)}
+              {!visibleShipments.length&&<div className="portalEmptyState"><Package/><b>{shipments.length?"No matching shipments":"No shipments yet"}</b><span>{shipments.length?"Try another ID or destination.":"Shipments linked to your account will appear here."}</span></div>}
+            </div>
+          </section>
+        </div>
+        <div className="portalAnalyticsGrid">
+          <section className="portalCard portalAnalyticsCard">
+            <div className="portalCardHeader"><div><h2>My shipments</h2><p>Status breakdown</p></div><select className="portalCompactSelect" value={rangeDays} onChange={event=>setRangeDays(Number(event.target.value))} aria-label="Shipment status date range"><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select></div>
+            <div className="portalDonutLayout">
+              <div className="portalDonut" role="img" aria-label={shipments.length+" shipments by status"} style={{background:shipments.length?"conic-gradient("+donutStops+")":"#e8ebef"}}><div><b>{shipments.length}</b><span>Shipments</span></div></div>
+              <div className="portalLegend">{donutSegments.filter(segment=>segment[0]!=="Other"||segment[1]>0).map(([name,count,color])=><div key={name}><i style={{background:color}}/><span>{name}</span><b>{shipments.length?((count/shipments.length)*100).toFixed(1):"0.0"}%</b></div>)}</div>
+            </div>
+          </section>
+          <section className="portalCard portalAnalyticsCard">
+            <div className="portalCardHeader"><div><h2>Delivery history</h2><p>Completed deliveries over time</p></div><select className="portalCompactSelect" value={rangeDays} onChange={event=>setRangeDays(Number(event.target.value))} aria-label="Delivery history date range"><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select></div>
+            <div className="portalLineWrap"><PortalLineChart values={metricSeries("delivered")} days={rangeDays}/></div>
+            {!metricSeries("delivered").some(Boolean)&&<p className="portalChartEmpty">No completed delivery updates in this period.</p>}
+          </section>
+          <section className="portalCard portalAnalyticsCard portalDestinationsCard">
+            <div className="portalCardHeader"><h2>Shipment destinations</h2><button className="portalTextButton" onClick={()=>select(1)}>Details<ArrowRight/></button></div>
+            {destinationRows.length?<div className="portalDestinationList">{destinationRows.map(([name,count],index)=><div className="portalDestination" key={name}><div><span>{name}</span><b>{Math.round(count/Math.max(1,shipments.length)*100)}%</b></div><i><s style={{width:(count/Math.max(...destinationRows.map(row=>row[1]))*100)+"%"}}/></i></div>)}</div>:<div className="portalEmptyState"><MapPin/><b>No destination data yet</b><span>Destination summaries appear when shipment routes are available.</span></div>}
+          </section>
+        </div>
+        <div className="portalFooter"><span>Swahivo Logistics <i>/</i> {providerLabel}</span><span>Updated {new Date().toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Africa/Dar_es_Salaam"})} EAT <i>·</i> {dateLabel}</span></div>
+      </div>}
+      {panel===1&&<section className="portalCard portalPagePanel">
+        <div className="portalPageHeading"><div><h2>My shipments</h2><p>Track shipment status and open a record for its route and history.</p></div><span>{visibleShipments.length} of {shipments.length}</span></div>
+        <div className="portalFullShipmentList">
+          {visibleShipments.map(item=><details className="portalShipmentDetails" key={item.firm+"|"+item.id}>
+            <summary><span className={"portalShipmentIcon portalShipmentIcon-"+portalStatus(item.status)}><Package/></span><span className="portalShipmentCopy"><b>{item.id}</b><small>{item.product||"Shipment"}</small></span><PortalStatus status={item.status}/><ChevronDown/></summary>
+            <div className="portalShipmentMeta"><span><small>Route</small><b>{item.detail?.from||"Pickup pending"} → {item.detail?.to||"Destination pending"}</b></span><span><small>Weight</small><b>{item.weight?item.weight+" kg":"Not recorded"}</b></span>{item.detail?.charge&&<span><small>Invoice</small><b>{money(item.detail.charge)} · {item.detail.paid?"Paid":"Due"}</b></span>}</div>
+            {!!item.history?.length&&<div className="portalTimeline">{item.history.map((event,index)=><div key={event.t||index}><i/><span><b>{event.label}</b><small>{fmt(event.t)}</small></span></div>)}</div>}
+            {item.detail?.proof&&<p className="portalProof">Delivery proof · {item.detail.proof}</p>}
+            {(item.detail?.gps||item.detail?.from||item.detail?.to)&&<div className="portalDetailMap"><Geo firm={item.firm} id={item.id} gps={item.detail?.gps} from={item.detail?.from} to={item.detail?.to}/></div>}
+          </details>)}
+          {!visibleShipments.length&&<div className="portalEmptyState"><Package/><b>{shipments.length?"No matching shipments":"No shipments yet"}</b><span>{shipments.length?"Try another ID, product or destination.":"Shipments linked to your account will appear here."}</span></div>}
+        </div>
       </section>}
-      {panel===0&&<Summary25 role="Customer" data={session.mine} preview={session.preview} go={()=>selectPanel(1)} view={a=>{search(a?.id||"");selectPanel(1)}}/>}
-      {panel<2 && <section className="pad">
-        <h3>My shipments ({session.mine.length})</h3>
-        <input
-          placeholder="Track by package ID"
-          value={term}
-          onChange={(e) => search(e.target.value)}
-        />
-        {session.mine
-          .filter((a) => a.id.includes(term.toUpperCase()))
-          .map((a) => (
-            <details key={a.firm + a.id}>
-              <summary>
-                {a.id} · {a.product} · {a.status}
-              </summary>
-              <p>
-                {a.detail.from} → {a.detail.to} · {a.weight} kg
-              </p>
-              {a.history.map((h) => (
-                <p key={h.t}>
-                  {fmt(h.t)} · {h.label}
-                </p>
-              ))}
-              {a.detail.proof && <p>Delivery proof · {a.detail.proof}</p>}
-              {(a.detail.gps || a.detail.from || a.detail.to) && (
-                <OnDemandMap firm={a.firm} id={a.id} gps={a.detail.gps} from={a.detail.from} to={a.detail.to} />
-              )}
-              {a.detail.charge && (
-                <p>
-                  Invoice · {money(a.detail.charge)} ·{" "}
-                  {a.detail.paid ? "Paid" : "Due"}
-                </p>
-              )}
-            </details>
-          ))}
-      </section>}
-      {panel===2 && <section className="pad manage">
+      {panel===2&&<section className="portalCard portalPagePanel portalSettingsPage">
+        <div className="portalPageHeading"><div><h2>Settings</h2><p>Customer profile, account access and provider invitations.</p></div></div>
+        <div className="portalSettingsContent">
+          <section className="portalSettingsCard" aria-label="Customer profile">
+            <div className="portalSettingsIdentity">
+              <span className="portalAvatar">{initials}</span>
+              <div><h3>{userName}</h3><p>Customer</p></div>
+            </div>
+            <div className="portalSettingsDetails">
+              <div><small>Email address</small><b>{session.email||"Not available"}</b></div>
+              <div><small>Account type</small><b>Customer</b></div>
+              <div><small>Workspace</small><b>{providerLabel}</b></div>
+            </div>
+          </section>
+          <ProviderAccess session={session} load={load}/>
+        </div>
         {!!session.invites?.length&&<div className="manage">
           <h3>Company invitations</h3>
-          {session.invites.map(invite=><div className="staff" key={invite.id}>
-            <span>{invite.name} · {invite.role}</span>
-            <button className="primary" disabled={joinBusy} onClick={()=>join(invite)}>{joinBusy?"Joining…":"Join workspace"}</button>
-          </div>)}
+          {session.invites.map(invite=><div className="staff" key={invite.id}><span>{invite.name} · {invite.role}</span><button className="primary" disabled={joinBusy} onClick={()=>join(invite)}>{joinBusy?"Joining…":"Join workspace"}</button></div>)}
         </div>}
-        {!session.preview&&<ProviderAccess session={session} load={load}/>}
         <button onClick={()=>back(false)}>Manage accounts and invitations</button>
       </section>}
-      {panel===3 && <section className="pad manage">
-        <h3>Service requests</h3>
-        {session.providers.length===0 ? <p>Your provider will appear once a shipment is linked to your sign-in email.</p> : <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            let d = Object.fromEntries(new FormData(e.currentTarget));
-            try {
-              await request(String(d.provider), { action: "Service", ...d });
-              say("Request sent");
-              load();
-            } catch (e) {
-              say(e.message);
-            }
-          }}
-        >
-          <label>
-            Provider
-            <select required name="provider">
-              {session.providers.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Service
-            <select name="type">
-              {["Pickup", "Delivery", "Storage", "Support"].map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Name
-            <input name="name" required />
-          </label>
-          <label>
-            Details, package ID or address
-            <input name="notes" required maxLength={600} />
-          </label>
-          <button className="primary">Submit request</button>
-          {msg}
+      {panel===3&&<section className="portalCard portalPagePanel manage">
+        <div className="portalPageHeading"><div><h2>Service requests</h2><p>Request a pickup, delivery, storage or support from a linked provider.</p></div></div>
+        {!providers.length?<div className="portalEmptyState"><Truck/><b>No provider is linked yet</b><span>Your provider will appear here once a shipment is linked to your sign-in email.</span></div>:<form className="portalServiceForm" onSubmit={async event=>{
+          event.preventDefault();
+          const data=Object.fromEntries(new FormData(event.currentTarget));
+          try{await request(data.provider,{action:"Service",...data});say("Request sent");await load()}
+          catch(error){say(error.message)}
+        }}>
+          <label>Provider<select required name="provider">{providers.map(provider=><option key={provider.id} value={provider.id}>{provider.name}</option>)}</select></label>
+          <label>Service<select name="type">{["Pickup","Delivery","Storage","Support"].map(type=><option key={type}>{type}</option>)}</select></label>
+          <label>Name<input name="name" required autoComplete="name"/></label>
+          <label>Details, package ID or address<input name="notes" required maxLength={600}/></label>
+          <button className="portalRequestButton">Request service<ArrowRight/></button>
+          {msg&&<p className="portalFormStatus" role="status">{msg}</p>}
         </form>}
-        {session.requests.map((r) => (
-          <div className="staff" key={r.id}>
-            {r.kind} · {JSON.parse(r.detail).notes} · {r.status}
-          </div>
-        ))}
+        <div className="portalRequestList">{requests.map(requestItem=><div className="portalRequestRow" key={requestItem.id}><span><b>{requestItem.kind}</b><small>{JSON.parse(requestItem.detail).notes}</small></span><PortalStatus status={requestItem.status}/></div>)}</div>
       </section>}
-    </article></main></>
-  );
+      {panel===4&&<section className="portalCard portalPagePanel rolePicker">
+        <div className="portalPageHeading"><div><h2>My dashboards</h2><p>Choose an account workspace to continue.</p></div></div>
+        <div className="roleGrid"><button onClick={()=>select(0)}><b>Customer dashboard</b><small>Shipments and service requests</small></button>
+          {session.accounts.map(account=><button key={account.id} onClick={()=>enter(account.id)}><b>{dashboardName(account,session)}</b><small>{account.name} · {account.role}</small></button>)}
+        </div>
+        {!session.accounts.length&&<p>Company, agent and staff dashboards appear here when access is granted.</p>}
+        {session.admin&&<button onClick={()=>back(true)}>Switch role</button>}
+        <button onClick={()=>back(false)}>Accounts and invitations</button>
+      </section>}
+      {panel===5&&<section className="portalCard portalPagePanel portalLivePage">
+        <div className="portalPageHeading"><div><h2>Live tracking</h2><p>View the latest route and available vehicle location.</p></div>
+          {!!shipments.length&&<select aria-label="Choose shipment to track" value={trackKey(trackedShipment)} onChange={event=>setTrackingId(event.target.value)}>{shipments.map(item=><option key={trackKey(item)} value={trackKey(item)}>{item.id} · {item.product||"Shipment"}</option>)}</select>}
+        </div>
+        {trackedShipment?<div className="portalLargeMap"><Geo firm={trackedShipment.firm} id={trackedShipment.id} gps={trackedShipment.detail?.gps} from={trackedShipment.detail?.from} to={trackedShipment.detail?.to}/></div>:<div className="portalEmptyState"><MapPin/><b>No active shipment to track</b><span>Shipment locations will appear here when a route is assigned.</span></div>}
+      </section>}
+      {panel===6&&<section className="portalCard portalPagePanel">
+        <div className="portalPageHeading"><div><h2>Documents</h2><p>Shipment invoices and payment details shared with your account.</p></div></div>
+        <div className="portalDocumentList">{shipments.filter(item=>Number(item.detail?.charge||0)>0).map(item=><div className="portalDocumentRow" key={item.firm+"|"+item.id}><span className="portalShipmentIcon"><ReceiptText/></span><span><b>Invoice · {item.id}</b><small>{item.product||"Shipment"} · {item.detail?.paid?"Paid":"Payment due"}</small></span><strong>{money(Number(item.detail.charge))}</strong></div>)}
+          {!shipments.some(item=>Number(item.detail?.charge||0)>0)&&<div className="portalEmptyState"><ReceiptText/><b>No documents linked yet</b><span>Invoices shared by your provider will appear here.</span></div>}
+        </div>
+      </section>}
+      {panel===7&&<section className="portalCard portalPagePanel">
+        <div className="portalPageHeading"><div><h2>Notifications</h2><p>Recent shipment updates from your providers.</p></div><span>{activity.length} updates</span></div>
+        <div className="portalNotificationList">{activity.map((entry,index)=><div className="portalNotification" key={entry.item.firm+"|"+entry.item.id+"|"+entry.t+"|"+index}><span className="portalNotificationIcon"><Package/></span><span><b>{entry.item.id} · {entry.event.label}</b><small>{entry.item.product||"Shipment"} · {entry.event.actor||providerLabel}</small></span><time>{fmt(entry.t)}</time></div>)}
+          {!activity.length&&<div className="portalEmptyState"><Bell/><b>No notifications yet</b><span>Shipment updates will appear here as they happen.</span></div>}
+        </div>
+      </section>}
+    </main>
+  </div>;
 }
 function Trend({ rows, days }) {
   const series = [
@@ -4899,17 +5293,6 @@ const services=[
   [ReceiptText,"Documents","Create branded receipts, delivery notes and invoices using your workspace details."],
   [ChartColumn,"Reports","Review warehouse capacity, shipment activity and pending work before the next shift."]
 ] as const;
-function DemoBins(){
-  const [assigned,set]=state([1,4,5,8,9]),[selected,pick]=state(2);
-  const occupied=assigned.includes(selected);
-  return <div className="webDemo">
-    <div><small>INTERACTIVE DEMO</small><h2>Try a storage assignment.</h2><p>Choose any bin to assign or release a sample package. This preview stays on this page.</p>
-      <b>Rack 05 · Bin {String(selected).padStart(2,"0")} · {occupied?"Assigned":"Available"}</b>
-      <button className="webBtn" onClick={()=>set(occupied?assigned.filter(i=>i!==selected):[...assigned,selected])}>{occupied?"Release bin":"Assign sample package"}<ArrowRight/></button>
-    </div>
-    <div className="webBins">{Array.from({length:12},(_,i)=>i+1).map(i=><button key={i} aria-pressed={selected===i} className={assigned.includes(i)?"used":""} onClick={()=>pick(i)}><Box/>B{String(i).padStart(2,"0")}</button>)}</div>
-  </div>
-}
 function SitePrices(){
   const [tier,set]=state(0);
   return <>
@@ -4921,14 +5304,14 @@ function SitePrices(){
       {i>0&&<b>Everything in {Object.keys(plans)[i-1]}, plus</b>}
       {plan.features.map(f=><div key={f}><Check/>{f}</div>)}
     </div>)}</div>
-    <p className="priceNote">Customers can create an account and apply for Company or Agent access from their dashboard. Provider activation lasts one year from code redemption. Paid plans are paid for the year and manually confirmed; the Free plan allows 3 shipments per month.</p>
+    <p className="priceNote">Customers can create an account and apply for Agent or Company access from their dashboard. The Free plan is available to Agents and allows 3 shipments per month. Company access requires a paid plan. Provider activation lasts one year from code redemption; paid plans are manually confirmed.</p>
   </>
 }
 function SiteHelp({site}){
   const [term,update]=state("");
   const answers=[
     ["How do I get a customer account?","Create a customer account with the email used on your shipment. You can also join a company invitation using that email."],
-    ["How do I apply as a Company or Agent?","Open your Customer dashboard, choose Company or Agent and a plan, then submit the request. The administrator manually sends an activation code after payment or Free plan approval. Access lasts one year from activation."],
+    ["How do I apply as a Company or Agent?","Open your Customer dashboard and apply for Agent or Company access. Agents can choose the Free plan; Company access requires a paid plan. The administrator manually sends an activation code after payment or Free plan approval. Access lasts one year from activation."],
     ["How do I join as staff?","Ask your manager to invite your email under Users & Permissions. Sign in with that email and join the invited workspace."],
     ["How can I track my shipment?","Sign in as a customer using the email attached to the package. Open My shipments and select View on map when a route or location is available."],
     ["How do I share a vehicle location?","Open Live Tracking on a Professional or Enterprise workspace. Choose your assigned shipment and select Share this device’s GPS. Allow location access and keep the page open."],
@@ -4963,7 +5346,6 @@ export function Website({page="home"}){
     <div className="webBody">
       {(home||product)&&<>
         {home&&<div className="webTitle"><small>THE PLATFORM</small><h2>{copy(site,"features")}</h2></div>}
-        {product&&<DemoBins/>}
         <div className="webFeatures">{services.slice(0,home?3:6).map(([Icon,title,detail])=><div key={title}><Icon/><h3>{title}</h3><p>{detail}</p></div>)}</div>
         <div className="webEnd"><h2>Find a plan for your operation.</h2><a href="/pricing" className="webBtn">View pricing <ArrowRight/></a></div>
       </>}

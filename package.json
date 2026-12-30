@@ -10,9 +10,9 @@
     "dev": "node setup.mjs && node --env-file-if-exists=.env.local scripts/run-framework.mjs dev",
     "dev:app": "node scripts/run-framework.mjs dev",
     "neon:migrate": "node setup.mjs && node --env-file-if-exists=.env.local scripts/migrate-neon.mjs",
-    "build": "node scripts/run-framework.mjs build",
-    "start": "cf dev",
-    "deploy": "cf deploy"
+    "build": "node setup.mjs && node scripts/run-framework.mjs build",
+    "start": "node setup.mjs && cf dev",
+    "deploy": "node setup.mjs && cf deploy"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

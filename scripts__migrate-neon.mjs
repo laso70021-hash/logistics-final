@@ -13,11 +13,15 @@ const migrations = [
   "drizzle/0008_neon_auth.sql",
   "drizzle/0009_platform_admins.sql",
   "drizzle/0010_provider_activation.sql",
+  "drizzle/0011_receiving_workflow.sql",
 ];
 const tables = [
   "parcels", "firms", "staff", "stock", "bills", "audit", "quotes",
   "operations", "rack_positions", "bin_cards", "documents", "scan_notes",
   "login_users", "login_sessions", "login_requests", "login_limits", "platform_admins",
+  "receiving_requests", "receiving_request_items", "warehouse_inspections",
+  "warehouse_inspection_items", "receiving_signatures", "package_assignments",
+  "bin_capacities", "notifications",
 ];
 
 const connectionString = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;

@@ -102,6 +102,18 @@ class NeonDatabase {
     }
   }
 
+  async transaction<T>(operation: () => Promise<T>) {
+    await this.client.query("BEGIN");
+    try {
+      const result = await operation();
+      await this.client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await this.client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    }
+  }
+
   close() {
     return this.client.end();
   }

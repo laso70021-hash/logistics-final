@@ -25,6 +25,7 @@ const files={
   "drizzle__0008_neon_auth.sql": "drizzle/0008_neon_auth.sql",
   "drizzle__0009_platform_admins.sql": "drizzle/0009_platform_admins.sql",
   "drizzle__0010_provider_activation.sql": "drizzle/0010_provider_activation.sql",
+  "drizzle__0011_receiving_workflow.sql": "drizzle/0011_receiving_workflow.sql",
   "app__api__store__auth.ts": "app/api/store/auth.ts",
   "app__api__store__db.ts": "app/api/store/db.ts",
   "drizzle__0005_account_profile.sql": "drizzle/0005_account_profile.sql",
@@ -63,7 +64,7 @@ const files={
 }
 for (const [source,target] of Object.entries(files)) {
   mkdirSync(dirname(target),{recursive:true})
-  if(!existsSync(target))copyFileSync(source,target)
+  copyFileSync(source,target)
 }
 mkdirSync('.openai',{recursive:true})
 if(!existsSync('.openai/hosting.json'))writeFileSync('.openai/hosting.json','{"project_id":"REPLACE_WITH_SITE_ID","d1":"DB","r2":"BUCKET"}')

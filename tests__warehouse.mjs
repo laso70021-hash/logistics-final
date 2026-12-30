@@ -1,20 +1,27 @@
 import {DatabaseSync} from 'node:sqlite'
-import {readFileSync} from 'node:fs'
+import {readFileSync,writeFileSync,unlinkSync} from 'node:fs'
+import {resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {stripTypeScriptTypes} from 'node:module'
 import assert from 'node:assert/strict'
 const sql=new DatabaseSync(':memory:')
-for(let f of ['0000_storage','0001_business','0002_operations','0003_rack_positions','0004_bin_cards','0005_account_profile','0006_documents','0007_login'])sql.exec(readFileSync('drizzle/'+f+'.sql','utf8'))
-function stmt(s,v=[]){return {bind:(...args)=>stmt(s,args),run:()=>({meta:sql.prepare(s).run(...v)}),first:()=>sql.prepare(s).get(...v),all:()=>({results:sql.prepare(s).all(...v)})}}
+for(let f of ['0000_storage','0001_business','0002_operations','0003_rack_positions','0004_bin_cards','0005_account_profile','0006_documents','0007_login','0008_neon_auth','0009_platform_admins','0010_provider_activation','0011_receiving_workflow'])sql.exec(readFileSync('drizzle/'+f+'.sql','utf8'))
+function stmt(s,v=[]){const values=v.map(x=>typeof x==='boolean'?Number(x):x===undefined?null:x);return {bind:(...args)=>stmt(s,args),run:()=>({meta:sql.prepare(s).run(...values)}),first:()=>sql.prepare(s).get(...values),all:()=>({results:sql.prepare(s).all(...values)})}}
 globalThis.env={WAREHOUSE_OWNER:'admin@test.example',DB:{prepare:stmt,batch:x=>x.map(i=>i.run())}}
-const code=readFileSync('app/api/store/auth.ts','utf8')+'\n'+readFileSync('app/plans.ts','utf8')+'\n'+readFileSync('app/api/store/route.ts','utf8').split('\n').slice(3).join('\n')
-const api=await import('data:text/javascript,'+encodeURIComponent(stripTypeScriptTypes(code)))
+const route=readFileSync('app/api/store/route.ts','utf8').replace(/import\s*\{\s*authenticate\s*\}\s*from\s*["']\.\/auth["'];?\r?\n/,'')
+const code=readFileSync('app/api/store/auth.ts','utf8')+'\n'+readFileSync('app/plans.ts','utf8')+'\n'+route.split('\n').slice(3).join('\n')
+const runtimePath=resolve('.warehouse-test-runtime.mjs')
+writeFileSync(runtimePath,stripTypeScriptTypes(code))
+const api=await import(pathToFileURL(runtimePath).href+'?run='+Date.now())
 let n=0
 async function call(u,firm,body,status=200,active=''){
 let r=await api.GET(new Request('https://site.test/api/store'+(firm?'?firm='+firm:''),{method:body?'POST':'GET',headers:{...active?{'X-Workspace-Role':active}:{},'content-type':'application/json',...u?{'oai-authenticated-user-id':u,'oai-authenticated-user-email':u==='a'?'admin@test.example':u+'@test.com'}:{}},body:body?JSON.stringify({...body,firm}):undefined}))
 let j=await r.json();assert.equal(r.status,status,JSON.stringify([u,body,j.error]));n++;return j}
 await call('',null,null,401)
 await call('a')
-let f=(await call('b',null,{action:'Create',name:'B'})).firm
+let f=(await call('a','main',{action:'Create',name:'B'})).firm
+sql.prepare("UPDATE firms SET owner='b',contact='b@test.com' WHERE id=?").run(f)
+sql.prepare("INSERT INTO staff(firm,email,uid,role) VALUES(?,?,?,'Owner')").run(f,'b@test.com','b')
 let get=()=>call('b',f),owner=(act,status)=>call('b',f,act,status)
 await call('b','main',null,403)
 const rec={action:'Receive',id:'A',spot:'R01-B01',customer:'L',product:'J',weight:3}
@@ -507,28 +514,4 @@ await authCall({...automated,purpose:'reset'})
 await authCall({...automated,auth:'reset',code:mailed,password:crypto.randomUUID()})
 globalThis.fetch=origFetch
 console.log(n+' requests including simulated email delivery')
-await authCall({auth:"demo",role:"Company"},"",403)
-await authCall({auth:"demo",role:"Super Admin"},"",403,true)
-for(const role of ["Company","Agent","Customer",...Object.keys(catalog.permissions).filter(r=>r!=="Owner")]){
- const {cookie}=await authCall({auth:"demo",role},"",200,true)
- await authCall(null,cookie,403)
- const demo=await authCall(null,cookie,200,true)
- assert.equal(demo.demo,role)
- assert.equal(demo.admin,false)
- if(role==="Customer")assert.equal(demo.mine[0].id,"DEMO-1001")
- else assert.equal(demo.accounts[0].role,["Agent","Company"].includes(role)?"Owner":role)
- const target=demo.accounts[0]?.id || demo.providers[0].id
- const read=await api.GET(new Request("https://site.test/api/store?firm="+encodeURIComponent(target),{headers:{cookie,"oai-authenticated-user-id":"a","oai-authenticated-user-email":"admin@test.example"}}))
- assert.equal(read.status,role==="Customer"?403:200,role)
- const workspace=role==="Customer"?null:await read.json()
- assertLanding(demo,workspace,role)
- if(workspace){
-   assert.equal(workspace.admin,false)
-   assert.equal(workspace.members.length>0,role!=="Agent" && catalog.permissions[workspace.me].includes("Team"),role)
-   assert.equal(workspace.accountRevision!==undefined,workspace.me==="Owner")
-   assert.equal(workspace.parcels.length,role==="Agent"?0:1)
- }
- await authCall({action:"Inspect",firm:target,id:"main"},cookie,403,true)
- await authCall({action:"DocumentList",firm:"main"},cookie,403,true)
-}
-console.log(n+" checks including 14 demo identities")
+unlinkSync(runtimePath)

@@ -73,16 +73,16 @@ export const plans = {
   },
 };
 export const permissions = {
-  Owner: ["Receive", "Store", "Pick", "Release", "Dispatch", "Team", "Billing"],
-  Manager: ["Receive", "Store", "Pick", "Release", "Dispatch", "Team"],
+  Owner: ["Receive", "Verify", "Store", "Pick", "Release", "Dispatch", "Team", "Billing"],
+  Manager: ["Receive", "Verify", "Store", "Pick", "Release", "Dispatch", "Team"],
   Operator: ["Receive", "Store", "Pick", "Release"],
   Dispatcher: ["Pick", "Dispatch"],
   Viewer: [],
 };
 Object.assign(permissions, {
   "Company Admin": permissions.Manager,
-  "Branch Manager": ["Receive", "Store", "Pick", "Release", "Dispatch"],
-  "Warehouse Manager": ["Receive", "Store", "Pick", "Release"],
+  "Branch Manager": ["Receive", "Verify", "Store", "Pick", "Release", "Dispatch"],
+  "Warehouse Manager": ["Receive", "Verify", "Store", "Pick", "Release"],
   "Warehouse Operator": permissions.Operator,
   Driver: [],
   Accountant: ["Finance"],
@@ -146,17 +146,17 @@ export function totals(d) {
 // Each list is ordered by the work this role does first.
 export const workspaces = {
   "Super Admin": ["Manage businesses, subscription payments and platform access.",[12,11,9,1,2,27,28,0,8,10,23]],
-  Owner: ["Manage your business, staff and subscription.",[2,13,14,1,20,3,4,21,6,15,5,16,17,27,26,28,25,18,7,19,9,8,10,24,23]],
-  "Company Admin": ["Manage staff, branches and customer accounts.",[9,19,5,2,28,18,25,7,1,20,3,4,21,6,15,13,14,16,17,27,26,24]],
-  Manager: ["Coordinate shipments, staffing and daily performance.",[2,13,14,27,9,1,20,3,4,21,6,15,5,16,17,26,28,25,18,7,19,24]],
-  "Branch Manager": ["Coordinate branch inventory, vehicles and dispatch.",[19,1,2,13,14,16,17,27,26,3,4,15,20,21,6,5,28,7,24]],
-  "Warehouse Manager": ["Oversee storage, rack layouts and stock counts.",[1,3,21,20,4,6,15,2,28,7]],
-  Operator: ["Receive shipments, confirm pickups and prepare orders.",[3,13,4,2,1,6,21,28]],
-  "Warehouse Operator": ["Put away packages, pick stock and count bins.",[1,4,3,21,6,2,28]],
+  Owner: ["Manage your business, staff and subscription.",[2,13,29,14,1,20,3,4,21,6,15,5,16,17,27,26,28,25,18,7,19,9,8,10,24,23]],
+  "Company Admin": ["Manage staff, branches and customer accounts.",[9,19,5,2,28,18,25,7,1,20,29,3,4,21,6,15,13,14,16,17,27,26,24]],
+  Manager: ["Coordinate shipments, staffing and daily performance.",[2,13,14,27,9,1,20,29,3,4,21,6,15,5,16,17,26,28,25,18,7,19,24]],
+  "Branch Manager": ["Coordinate branch inventory, vehicles and dispatch.",[19,1,2,13,14,16,17,27,26,29,3,4,15,20,21,6,5,28,7,24]],
+  "Warehouse Manager": ["Oversee storage, rack layouts and stock counts.",[29,1,3,21,20,4,6,15,2,28,7]],
+  Operator: ["Receive shipments, confirm pickups and prepare orders.",[29,3,13,4,2,1,6,21,28]],
+  "Warehouse Operator": ["Put away packages, pick stock and count bins.",[1,29,4,3,21,6,2,28]],
   Dispatcher: ["Allocate vehicles and follow shipments through delivery.",[14,27,4,16,17,2,1,13,28,24]],
   Driver: ["Review your assigned trips, share location and record delivery proof.",[14,27,2]],
   Accountant: ["Review charges, record payments and prepare documents.",[18,25,28,5,2]],
-  "Customer Service": ["Register shipments and resolve customer requests.",[24,5,13,14,15,2,27,28]],
+  "Customer Service": ["Register shipments and resolve customer requests.",[24,29,5,13,14,15,2,27,28]],
   Viewer: ["Look up packages and review inventory without changing records.",[2,1,6,7]],
 };
 export function hasPage(role, page) {

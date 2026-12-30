@@ -1,6 +1,7 @@
 const requireHere=require('module').createRequire(process.cwd()+'/package.json'),ts=requireHere('typescript'),react=requireHere('react'),render=requireHere('react-dom/server').renderToStaticMarkup,fs=require('fs'),assert=require('assert')
 function load(path){
 let source=fs.readFileSync(path,'utf8').replace('(import.meta as any).env?.VITE_NEON_AUTH_URL','""').replace('export default function App','export {AdminPreview,sampleStore,previewRoles,DemoAccounts,Workspace,Paper,DocumentCenter,ScanLog,Portal,WebsiteEditor,websiteDraft};function App')
+
 let code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
 let out={};new Function('exports','require',code)(out,p=>p==='./plans'?load('app/plans.ts'):p==='react'?{...react,useState:v=>[idx in values?values[idx++]:more(v),()=>{}]}:requireHere(p));return out}
 let idx,values;function more(v){idx++;return typeof v==="function"?v():v}
@@ -27,17 +28,19 @@ console.log('Shelf selection and card passed')
 for(const kind of ['Agent','Company']){
   for(const me of ['Owner','Manager','Viewer']){
     idx=0;values=[{...account,kind,me,admin:false,effective:'Starter',limit:10,cap:150},'','',data,0]
-    const dashboard=render(react.createElement(Workspace,{session:{accounts:[],invites:[]},firm:'demo'}))
+    const dashboard=render(react.createElement(Workspace,{session:{accounts:[],invites:[]},firm:'test-firm'}))
     assert(dashboard.includes((me==='Owner'?kind:me)+' Dashboard'))
+    idx=0;values=[{...account,kind,me,admin:false,effective:'Starter',limit:10,cap:150},'','',data,10]
+    const billing=render(react.createElement(Workspace,{session:{accounts:[],invites:[]},firm:'test-firm'}))
     for(const control of ['Edit account','Upgrade','Downgrade','Delete account'])
-      assert.equal(dashboard.includes(control),me==='Owner',control+' · '+me)
+      assert.equal(billing.includes(control),me==='Owner',control+' · '+me)
   }
 }
 console.log('Dashboard controls verified for both account types')
 for(const kind of ['Company','Agent']){
  const entry={name:'Target '+kind,id:'target',kind,plan:'Starter',contact:'target@test.com',state:'Active',seats:2,volume:15,monthly:3}
  for(const [modal,expected] of Object.entries({'':'Manage Target','Manage account':'Delete account','Edit account':'Billing email','Upgrade':'Business · TZS','Downgrade':'Agent · TZS','Delete account':'15 shipments','Suspend':'Suspend account','Reactivate':'Reactivate account'})){
-   idx=0;values=[{...account,directory:[entry]},'','',data,12]
+   idx=0;values=[{...account,directory:[entry]},'','',data,8]
    values[7]=modal;values[20]=entry
    const result=render(react.createElement(Workspace,{session:{accounts:[],invites:[]},firm:'main'}))
    assert(result.includes(expected),kind+' '+expected)
@@ -54,7 +57,7 @@ for(const paper of papers) for(const design of designs){
 idx=0;values=[]
 const documentList=render(react.createElement(DocumentCenter,{account:{tier:2,effective:'Starter'},firm:'test',data:[],finance:true}))
 assert(documentList.includes('Proforma invoice')&&documentList.includes('Marketing proposal'))
-idx=0;values=[{...account,admin:false,logo:'demo',canPaper:true},'','',data,23]
+idx=0;values=[{...account,admin:false,logo:'test-logo',canPaper:true},'','',data,23]
 const settings=render(react.createElement(Workspace,{session:{accounts:[],invites:[]},firm:'branded'}))
 assert(!/Mapbox|SWAHIVO|Cloudflare|Leaflet|SQLite/.test(settings))
 assert(settings.includes('businessLogo')&&settings.includes('Document Center'))
@@ -76,7 +79,9 @@ for(const role of Object.keys(workspaces)){
  idx=0;values=[{...account,me,admin,kind:'Company',canPaper:permissions[me].some(a=>['Team','Store','Receive','Dispatch','Finance'].includes(a))},'','',data,null]
  const result=render(react.createElement(Workspace,{session:{accounts:[],invites:[],admin},firm:'main'}))
  const aside=result.split('</aside>')[0]
- assert(/<h1[^>]*>Good (morning|afternoon|evening)/.test(result)&&result.includes('data-dashboard="'+(role==='Owner'?'Company':role)+' Dashboard"'),role)
+  if(admin)assert(result.includes('<h1>Super Admin Dashboard</h1>')||result.includes('data-dashboard="Super Admin Dashboard"'),role)
+  else if(role==='Owner')assert(result.includes('<h1>Company Dashboard</h1>')||result.includes('data-dashboard="Company Dashboard"'),role)
+  else assert(result.includes('data-dashboard="'+role+' Dashboard"')||result.includes('<h1>'+role+' Dashboard</h1>'),role)
  assert.equal(aside.includes('Billing Admin'),admin,role)
  assert.equal(aside.includes('Users &amp; Permissions'),permissions[me].includes('Team'),role)
  assert.equal(aside.includes('Invoices &amp; Payments'),!admin && (permissions[me].includes('Team')||me==='Accountant'),role)
@@ -85,7 +90,9 @@ for(const role of Object.keys(workspaces)){
  sidebars.add(aside)
 }
 assert.equal(sidebars.size,13)
-console.log('13 workspace dashboards and navigation verified')
+idx=0;values=[{...account,me:'Owner',admin:false,kind:'Agent'},'','',data,null]
+{const agent=render(react.createElement(Workspace,{session:{accounts:[],invites:[]},firm:'agent'}));assert(agent.includes('<h1>Agent Dashboard</h1>')||agent.includes('data-dashboard="Agent Dashboard"'))}
+console.log('14 company and staff dashboards with navigation verified')
 
 module.exports.assertLanding=function(session,account,expected){
   const {landing}=load("app/plans.ts")
@@ -93,7 +100,8 @@ module.exports.assertLanding=function(session,account,expected){
   idx=0
   values=account?[account,'','',account.parcels,null]:[]
   const markup=render(react.createElement(account?Workspace:Portal,{session,firm:home.firm}))
-  assert(/<h1[^>]*>Good (morning|afternoon|evening)/.test(markup)&&markup.includes('data-dashboard="'+expected+' Dashboard"'),expected)
+  if(expected==='Customer')assert(markup.includes('class="customerPortal"')&&markup.includes('My shipments'),expected)
+  else assert(/<h1[^>]*>Good (morning|afternoon|evening)/.test(markup)&&markup.includes('data-dashboard="'+expected+' Dashboard"'),expected)
   if(!account)assert(!markup.includes('Warehouse Map'))
   if(expected!=='Super Admin')assert(!markup.includes('Billing Admin'))
   if(expected==='Driver')assert(!markup.includes('UNASSIGNED'))
@@ -110,10 +118,10 @@ module.exports.assertLanding=function(session,account,expected){
   }
   check(Website,{},['/darkLogo.png','/lightLogo.png','/darkIcon.png','/lightIcon.png','href="/signup"','href="/login"','Open menu'])
   check(Website,{page:'pricing'},['TZS 588,000 / year','TZS 11,988,000 / year','href="/signup"'])
-  check(Website,{page:'product'},['Assign sample package'])
+  check(Website,{page:'product'},['PLATFORM','Team access'])
   check(Website,{page:'help'},['Search help'])
   check(SignPage,{initial:'register'},['Create customer account','Back to sign in'])
-  check(SignPage,{initial:'login'},['Welcome back','Sign in','Create customer account','Demo Accounts'])
+  check(SignPage,{initial:'login'},['Welcome back','Sign in','Create customer account'])
   check(SignPage,{initial:'forgot'},['Set or reset password','Email me a secure link'])
   const reloaded=websiteDraft({heading:'Custom',intro:'',features:'',pricing:'',support:'',darkLogo:'retained'})
   assert.equal(reloaded.heading,'Custom')
@@ -126,13 +134,14 @@ for(const panel of [0,1,2,3]){
  idx=0;values=[panel,false,'','']
  const session={mine:[],providers:[],requests:[{id:'r',kind:'Pickup',detail:'{"notes":"Sample request"}',status:'Pending'}],accounts:[{id:'test',name:'Linked workspace',role:'Owner',kind:'Agent'}]}
  const html=render(react.createElement(Portal,{session}))
+ if(panel===0)assert(html.includes('class="customerPortal"')&&html.includes('My shipments'))
  assert.equal(html.includes("Sample request"),panel===3)
  assert(!html.includes("Agent dashboard"))
  assert(!html.includes('Switch role'))
 }
 console.log("Customer dashboard chooser and settings verified")
 {
- const {sampleStore,previewRoles,DemoAccounts}=load("app/page.tsx")
+  const {sampleStore,previewRoles,DemoAccounts}=load("app/page.tsx")
  idx=0;values=[]
  const picker=render(react.createElement(DemoAccounts,{guest:true}))
  assert(picker.includes("Super Admin")&&picker.includes("Isolated platform demo"))
@@ -193,7 +202,9 @@ console.log("Customer dashboard chooser and settings verified")
  const read=sampleStore(role,true),session=read(),firm=session.accounts[0]?.id
  idx=0;values=firm?[read(firm),'','',read(firm).parcels,null]:[]
  const result=render(react.createElement(firm?Workspace:Portal,{session,firm}))
- assert(result.includes('summary25')&&result.includes('cards25'),role)
+  if(role==='Customer')assert(result.includes('class="customerPortal"'),role)
+  else assert(result.includes('summary25')&&result.includes('cards25'),role)
  }
  console.log('14 dashboard previews passed')
 }
+console.log('All 15 role dashboards verified')

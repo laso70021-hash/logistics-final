@@ -1,6 +1,6 @@
 # Swahivo Warehouse
 
-The homepage is at /. Use /product for the interactive bin demo, /pricing for TZS plans, /help for support, /signup for registration, /login for sign-in, /forgot-password for recovery and /dashboard for the existing authenticated workspace.
+The homepage is at /. Use /product for product details, /pricing for TZS plans, /help for support, /signup for registration, /login for sign-in, /forgot-password for recovery and /dashboard for the existing authenticated workspace.
 
 Super Admin → Settings → Edit website controls the headlines, announcement, contact address and four brand images. These settings are shared across the website and stored in the BUCKET binding separately from tenant logos. Treat those fields as public. This release keeps D1 and R2. The swahivo.com label does not configure DNS or change hosting permissions.
 

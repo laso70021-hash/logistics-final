@@ -47,12 +47,13 @@ async function handleWithDb(req: Request, db: any) {
   )
     return fail("Invalid request", 403);
   const body = write ? await req.json() : {},
-    { action: requested, id, customer, product, weight, spot, history, plan, role } = body;
+    { action: bodyAction, id, customer, product, weight, spot, history, plan, role } = body,
+    requested = bodyAction || (!write ? new URL(req.url).searchParams.get("action") : "");
   if(!write && new URL(req.url).searchParams.get("website")==="1"){
     const settings=await (env as any).BUCKET.get("website/settings-v1.json");
     return settings?new Response(settings.body,{headers:{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}}):reply({});
   }
-  const identity = await authenticate(req,db,body,(env as any).WAREHOUSE_OWNER?.trim().toLowerCase(),next,env,permissions);
+  const identity = await authenticate(req,db,body,(env as any).WAREHOUSE_OWNER?.trim().toLowerCase(),next,env);
   if(identity instanceof Response)return identity;
   const {uid,email}=identity;
   const ok = () => reply({ ok: true }),
@@ -223,8 +224,8 @@ async function handleWithDb(req: Request, db: any) {
     return point?reply({point}):fail("Location not found. Try city and country, or coordinates.");
   }
   if(["Road","ShipmentMap","CheckMaps"].includes(action)){
-    const demo=action==="CheckMaps";
-    if(demo&&!admin)return deny();
+    const mapCheck=action==="CheckMaps";
+    if(mapCheck&&!admin)return deny();
 
     if(!token)return fail("Routing unavailable.");
     const checks=[
@@ -237,7 +238,7 @@ async function handleWithDb(req: Request, db: any) {
     ];
     const [from,to]=checks[Number.isInteger(body.city)?body.city:0]||checks[0];
     let d:any={from,to};
-    if(!demo){
+    if(!mapCheck){
       const workspace=await one("SELECT owner,state FROM firms WHERE id=?",firm);
       if(workspace?.state!=="Active")return deny();
       const shipment=firm==="main"?await one("SELECT detail FROM parcels WHERE id=?",id):await one("SELECT detail FROM stock WHERE firm=? AND id=?",firm,id);
@@ -263,7 +264,7 @@ async function handleWithDb(req: Request, db: any) {
       }catch{roadStatus="Connection failed"}
     }
     if(action==="Road"&&!route)return fail("Road route unavailable.");
-    if(demo){
+    if(mapCheck){
       try{
         const check=await tile("0/0/0");
         mapStatus=check.ok&&check.headers.get("content-type")?.startsWith("image/")?"Ready":"HTTP "+check.status;
@@ -329,7 +330,7 @@ async function handleWithDb(req: Request, db: any) {
     return reply({
 
       accounts,
-      loginKind:identity.kind,demo:identity.demo,
+      loginKind:identity.kind,
       invites,
       email,
       admin,
@@ -533,6 +534,221 @@ async function handleWithDb(req: Request, db: any) {
     await db.batch([s("UPDATE firms SET logo=? WHERE id=?",body.image?crypto.randomUUID():"",firm),log(body.image?"Logo uploaded":"Logo removed")]);
     return ok();
   }
+  const notify = (recipient, kind, recordId, title, message) =>
+    s("INSERT INTO notifications VALUES(?,?,?,?,?,?,?,?,0)", crypto.randomUUID(), firm, recipient, kind, recordId, clean(title, 100), clean(message, 300), t);
+  const warehouseRecipients = () => {
+    const targets = new Set([f.contact, email]);
+    for (const member of members)
+      if (permissions[member.role]?.includes("Verify") || permissions[member.role]?.includes("Store")) targets.add(member.email);
+    return [...targets].filter(Boolean);
+  };
+  const notifyWarehouse = async (kind, requestId, title, message) => warehouseRecipients().map(to => notify(to, kind, requestId, title, message));
+  const canVerify = can("Verify"), canSubmit = can("Receive");
+  if (action === "SubmitReceivingRequest") {
+    if (!canSubmit || locked) return deny();
+    const items = body.items;
+    const customerInfo = body.customerInfo || {};
+    const destination = clean(body.warehouse, 30);
+    const branches = destination === "WH001-F01" ? [] : await all("SELECT detail FROM operations WHERE firm=? AND kind='Branch' AND status='Active'", firm);
+    const warehouseExists = destination === "WH001-F01" || branches.some(row => JSON.parse(row.detail).code === destination);
+    if (!Array.isArray(items) || items.length < 1 || items.length > 50 ||
+        !clean(customerInfo.name, 90) || !/^WH[0-9]{3}-F[0-9]{2}$/.test(destination) || !warehouseExists)
+      return fail("Check the customer, warehouse and package list.");
+    const normalized = [];
+    const usedIds = new Set();
+    for (const [index, raw] of items.entries()) {
+      const packageId = clean(raw?.id, 40).toUpperCase() || "PKG-" + crypto.randomUUID().slice(0, 8).toUpperCase();
+      const quantity = Number(raw?.quantity ?? 1), mass = Number(raw?.weight);
+      const name = clean(raw?.name || raw?.contents, 90), contents = clean(raw?.contents || raw?.name, 180);
+      if (!/^[A-Z0-9_-]{1,40}$/.test(packageId) || usedIds.has(packageId) || !name ||
+          !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000 ||
+          !Number.isFinite(mass) || mass <= 0 || mass > 100000)
+        return fail("Check package " + (index + 1) + " and use unique package IDs, positive quantities and weights.");
+      usedIds.add(packageId);
+      const volume = Number(raw?.volume || 0);
+      if (!Number.isFinite(volume) || volume < 0 || volume > 1000) return fail("Check package dimensions.");
+      normalized.push({
+        id: packageId, tracking: "TRK-" + crypto.randomUUID().slice(0, 8).toUpperCase(),
+        name, contents, quantity, weight: mass, volume,
+        category: clean(raw?.category || "General", 60),
+        condition: clean(raw?.condition || "Good", 40), fragile: raw?.fragile === true,
+        notes: clean(raw?.notes, 300),
+      });
+    }
+    if (used + normalized.length > terms(f.plan).cap) return fail("Monthly shipment limit reached.");
+    const requestId = crypto.randomUUID();
+    const number = "WR-" + new Date(t).getUTCFullYear() + "-" + crypto.randomUUID().slice(0, 8).toUpperCase();
+    const details = {
+      customerInfo: {
+        name: clean(customerInfo.name, 90), customerId: clean(customerInfo.customerId, 60),
+        phone: clean(customerInfo.phone, 40), email: clean(customerInfo.email, 254).toLowerCase(),
+        address: clean(customerInfo.address, 180), country: clean(customerInfo.country, 60),
+        region: clean(customerInfo.region, 60), city: clean(customerInfo.city, 60),
+      },
+      sender: body.sender || {}, receiver: body.receiver || {},
+      serviceType: clean(body.serviceType || "Warehouse storage only", 60),
+      expectedArrival: clean(body.expectedArrival, 40), priority: clean(body.priority || "Normal", 20),
+      instructions: clean(body.instructions, 500), originBranch: clean(body.originBranch, 30),
+    };
+    if (details.customerInfo.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(details.customerInfo.email)) return fail("Check the customer email.");
+    const statements = [s(
+      "INSERT INTO receiving_requests(id,firm,number,submitted_by,submitted_email,warehouse,status,created,updated,revision,detail) VALUES(?,?,?,?,?,?,'Pending Warehouse Verification',?,?,0,?)",
+      requestId, firm, number, uid, email, destination, t, t, JSON.stringify(details),
+    )];
+    for (const item of normalized) {
+      const packageDetail = {
+        ...item, client: details.customerInfo.email, from: clean(body.sender?.pickupLocation || body.sender?.address, 180),
+        to: clean(body.receiver?.address || body.receiver?.city, 180), requestNumber: number,
+      };
+      const history = JSON.stringify([{ t, actor: email, label: "Registered · submitted to " + destination }]);
+      if (main) statements.push(s(
+        "INSERT INTO parcels(id,customer,product,weight,spot,status,created,history,detail) VALUES(?,?,?,?,NULL,'Pending Warehouse Verification',?,?,?)",
+        item.id, details.customerInfo.name, item.name, item.weight, t, history, JSON.stringify(packageDetail),
+      ));
+      else statements.push(s(
+        "INSERT INTO stock(firm,id,customer,product,weight,spot,status,created,history,detail) VALUES(?,?,?,?,?,NULL,'Pending Warehouse Verification',?,?,?)",
+        firm, item.id, details.customerInfo.name, item.name, item.weight, t, history, JSON.stringify(packageDetail),
+      ));
+      statements.push(s(
+        "INSERT INTO receiving_request_items(firm,request_id,package_id,expected_quantity,expected_weight,expected_detail,status) VALUES(?,?,?,?,?,?,'Pending Warehouse Verification')",
+        firm, requestId, item.id, item.quantity, item.weight, JSON.stringify(item),
+      ));
+    }
+    statements.push(log("Receiving request submitted · " + number));
+    statements.push(...await notifyWarehouse("Receiving request", requestId, "Incoming warehouse request", number + " · " + normalized.length + " package(s)"));
+    await db.batch(statements);
+    return reply({ ok: true, requestId, number, warehouse: destination, status: "Pending Warehouse Verification", packages: normalized.map(({ id, tracking }) => ({ id, tracking })) });
+  }
+  if (["ConfirmReceivingArrival", "StartReceivingInspection"].includes(action)) {
+    if (!canVerify || locked) return deny();
+    const requestId = clean(body.requestId, 80);
+    const item = await one("SELECT * FROM receiving_requests WHERE firm=? AND id=?", firm, requestId);
+    if (!item || item.submitted_email === email) return deny();
+    const nextStatus = action === "ConfirmReceivingArrival" ? "Arrived at Warehouse" : "Under Inspection";
+    const allowedStatuses = action === "ConfirmReceivingArrival" ? ["Pending Warehouse Verification"] : ["Arrived at Warehouse", "Pending Warehouse Verification"];
+    if (!allowedStatuses.includes(item.status)) return fail("This request is no longer ready for that step.");
+    const changed = await db.batch([
+      s("UPDATE receiving_requests SET status=?,updated=?,revision=revision+1 WHERE firm=? AND id=? AND revision=? AND status=? AND submitted_email<>?", nextStatus, t, firm, requestId, body.revision, item.status, email),
+      s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1", firm, email, nextStatus + " · " + item.number, t),
+      s("INSERT INTO notifications(id,firm,recipient,kind,record_id,title,body,created,read_at) SELECT ?,?,?,?,?,?,?,?,0 WHERE EXISTS(SELECT 1 FROM receiving_requests WHERE firm=? AND id=? AND status=? AND updated=? AND revision=? AND submitted_email<>?)", crypto.randomUUID(), firm, item.submitted_email, "Receiving request", requestId, "Warehouse request updated", item.number + " · " + nextStatus, t, firm, requestId, nextStatus, t, Number(body.revision)+1, email),
+    ]);
+    return changed[0].meta.changes ? reply({ ok: true, status: nextStatus }) : fail("Request changed. Refresh and retry.");
+  }
+  if (action === "VerifyReceivingRequest") {
+    if (!canVerify || locked) return deny();
+    const requestId = clean(body.requestId, 80);
+    const receiving = await one("SELECT * FROM receiving_requests WHERE firm=? AND id=?", firm, requestId);
+    if (!receiving || receiving.submitted_email === email || receiving.status !== "Under Inspection") return deny();
+    const submitted = await all("SELECT * FROM receiving_request_items WHERE firm=? AND request_id=? ORDER BY package_id", firm, requestId);
+    const actual = body.items;
+    const signature = body.signature;
+    if (!Array.isArray(actual) || actual.length !== submitted.length || typeof signature !== "string" ||
+        signature.length > 250000 || !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(signature) || body.confirmed !== true)
+      return fail("Confirm the inspection and add an authenticated signature.");
+    const byId = new Map(actual.map(i => [String(i?.packageId || ""), i]));
+    const checked = [];
+    for (const row of submitted) {
+      const report = byId.get(row.package_id);
+      if (!report) return fail("Every expected package needs an inspection result.");
+      const expected = JSON.parse(row.expected_detail), actualQuantity = Number(report.actualQuantity), accepted = Number(report.acceptedQuantity), actualWeight = Number(report.actualWeight || 0);
+      const discrepancy = clean(report.discrepancy, 300);
+      if (!Number.isSafeInteger(actualQuantity) || actualQuantity < 0 || actualQuantity > 100000 ||
+          !Number.isSafeInteger(accepted) || accepted < 0 || accepted > actualQuantity ||
+          !Number.isFinite(actualWeight) || actualWeight < 0 || actualWeight > 100000 ||
+          ((actualQuantity !== row.expected_quantity || accepted !== actualQuantity || actualWeight !== row.expected_weight) && !discrepancy))
+        return fail("Record actual quantity, weight and a discrepancy reason for each difference.");
+      checked.push({ row, expected, actualQuantity, accepted, actualWeight, discrepancy, condition: clean(report.condition || expected.condition, 40), notes: clean(report.notes, 300) });
+    }
+    const acceptedCount = checked.filter(i => i.accepted > 0).length;
+    const mismatched = checked.some(i => i.actualQuantity !== i.row.expected_quantity || i.accepted !== i.actualQuantity || i.actualWeight !== i.row.expected_weight);
+    const status = acceptedCount === 0 ? "Rejected" : acceptedCount < checked.length || mismatched ? "Partially accepted" : "Verified";
+    const inspectionId = crypto.randomUUID(), grn = "GRN-" + new Date(t).getUTCFullYear() + "-" + crypto.randomUUID().slice(0, 8).toUpperCase();
+    const signedAt = t, comments = clean(body.comments, 1000);
+    const signedContent = JSON.stringify({ requestId, number: receiving.number, verifier: email, signedAt, status, comments, signature, items: checked.map(i => ({ packageId: i.row.package_id, actualQuantity: i.actualQuantity, acceptedQuantity: i.accepted, actualWeight: i.actualWeight, discrepancy: i.discrepancy })) });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signedContent));
+    const integrityHash = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+    const detail = { requestNumber: receiving.number, warehouse: receiving.warehouse, customer: JSON.parse(receiving.detail).customerInfo, submittedBy: receiving.submitted_email, submitted: JSON.parse(receiving.detail), items: checked.map(i => ({ packageId: i.row.package_id, submitted: i.expected, expectedQuantity: i.row.expected_quantity, actualQuantity: i.actualQuantity, acceptedQuantity: i.accepted, rejectedQuantity: Math.max(0, i.actualQuantity - i.accepted), missingQuantity: Math.max(0, i.row.expected_quantity - i.actualQuantity), expectedWeight: i.row.expected_weight, actualWeight: i.actualWeight, condition: i.condition, discrepancy: i.discrepancy, notes: i.notes })), verifiedBy: email, verifiedAt: signedAt, comments, signatureHash: integrityHash, status };
+    const statements = [s("UPDATE receiving_requests SET status=?,updated=?,revision=revision+1,inspection_id=? WHERE firm=? AND id=? AND status='Under Inspection' AND revision=? AND submitted_email<>?", status, t, inspectionId, firm, requestId, body.revision, email)];
+    statements.push(s("INSERT INTO warehouse_inspections(id,firm,request_id,version,verifier_email,verified_at,status,comments,signature_hash,grn,detail) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM receiving_requests WHERE firm=? AND id=? AND inspection_id=?)", inspectionId, firm, requestId, receiving.revision + 1, email, signedAt, status, comments, integrityHash, grn, JSON.stringify(detail), firm, requestId, inspectionId));
+    for (const check of checked) {
+      const itemStatus = check.accepted === 0 ? "Rejected" : check.accepted < check.actualQuantity || check.actualQuantity !== check.row.expected_quantity ? "Partially accepted" : "Accepted";
+      const actualDetail = { condition: check.condition, notes: check.notes };
+      statements.push(s("INSERT INTO warehouse_inspection_items(firm,inspection_id,package_id,expected_quantity,actual_quantity,accepted_quantity,expected_weight,actual_weight,actual_detail,discrepancy) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM receiving_requests WHERE firm=? AND id=? AND inspection_id=?)", firm, inspectionId, check.row.package_id, check.row.expected_quantity, check.actualQuantity, check.accepted, check.row.expected_weight, check.actualWeight, JSON.stringify(actualDetail), check.discrepancy, firm, requestId, inspectionId));
+      statements.push(s("UPDATE receiving_request_items SET actual_quantity=?,accepted_quantity=?,actual_weight=?,actual_detail=?,status=? WHERE firm=? AND request_id=? AND package_id=? AND EXISTS(SELECT 1 FROM receiving_requests WHERE firm=? AND id=? AND inspection_id=?)", check.actualQuantity, check.accepted, check.actualWeight, JSON.stringify(actualDetail), itemStatus, firm, requestId, check.row.package_id, firm, requestId, inspectionId));
+      const parcelStatus = check.accepted > 0 ? "Awaiting putaway" : "Rejected";
+      const parcel = await one("SELECT history FROM " + table + " WHERE " + where + " AND id=?", ...args, check.row.package_id);
+      if (!parcel) return fail("A package in this request is missing. Refresh before signing.");
+      const newHistory = JSON.stringify([...JSON.parse(parcel.history), { t, actor: email, label: check.accepted > 0 ? "Warehouse verified · awaiting putaway" : "Warehouse rejected · " + (check.discrepancy || "not accepted") }]);
+      if (main) statements.push(s("UPDATE parcels SET status=?,history=? WHERE id=? AND status='Pending Warehouse Verification' AND EXISTS(SELECT 1 FROM receiving_requests WHERE firm=? AND id=? AND inspection_id=?)", parcelStatus, newHistory, check.row.package_id, firm, requestId, inspectionId));
+      else statements.push(s("UPDATE stock SET status=?,history=? WHERE firm=? AND id=? AND status='Pending Warehouse Verification' AND EXISTS(SELECT 1 FROM receiving_requests WHERE firm=? AND id=? AND inspection_id=?)", parcelStatus, newHistory, firm, check.row.package_id, firm, requestId, inspectionId));
+    }
+    statements.push(s("INSERT INTO receiving_signatures(id,firm,request_id,inspection_id,signer_email,signer_name,signature_data,integrity_hash,signed_at) SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM receiving_requests WHERE firm=? AND id=? AND inspection_id=?)", crypto.randomUUID(), firm, requestId, inspectionId, email, email, signature, integrityHash, signedAt, firm, requestId, inspectionId));
+    statements.push(s("INSERT INTO documents(firm,number,kind,style,detail,created,actor) SELECT ?,?,'Goods received note','Signature',?,?,? WHERE EXISTS(SELECT 1 FROM receiving_requests WHERE firm=? AND id=? AND inspection_id=?)", firm, grn, JSON.stringify(detail), t, email, firm, requestId, inspectionId));
+    statements.push(s("INSERT INTO audit SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM receiving_requests WHERE firm=? AND id=? AND inspection_id=?)", firm, email, "Signed " + grn + " · " + receiving.number, t, firm, requestId, inspectionId));
+    statements.push(s("INSERT INTO notifications(id,firm,recipient,kind,record_id,title,body,created,read_at) SELECT ?,?,?,?,?,?,?,?,0 WHERE EXISTS(SELECT 1 FROM receiving_requests WHERE firm=? AND id=? AND inspection_id=?)", crypto.randomUUID(), firm, receiving.submitted_email, "Receiving request", requestId, "Warehouse verification complete", receiving.number + " · " + status + " · " + grn, t, firm, requestId, inspectionId));
+    for (const recipient of warehouseRecipients())
+      statements.push(s("INSERT INTO notifications(id,firm,recipient,kind,record_id,title,body,created,read_at) SELECT ?,?,?,?,?,?,?,?,0 WHERE EXISTS(SELECT 1 FROM receiving_requests WHERE firm=? AND id=? AND inspection_id=?)", crypto.randomUUID(), firm, recipient, "Putaway", requestId, "Verified packages awaiting putaway", receiving.number + " · " + acceptedCount + " accepted package(s)", t, firm, requestId, inspectionId));
+    const verified = await db.batch(statements);
+    return verified[0]?.meta?.changes
+      ? reply({ ok: true, status, grn, inspectionId, integrityHash, acceptedPackages: acceptedCount, rejectedPackages: checked.length - acceptedCount })
+      : fail("Request changed while you were reviewing it. Refresh and retry.");
+  }
+  if (action === "GetReceivingSignature") {
+    const requestId = clean(body.requestId || new URL(req.url).searchParams.get("requestId"), 80);
+    const requestRow = await one("SELECT submitted_email FROM receiving_requests WHERE firm=? AND id=?", firm, requestId);
+    if (!requestRow || (!canVerify && requestRow.submitted_email !== email)) return deny();
+    const signed = await one("SELECT signer_email,signer_name,signature_data,integrity_hash,signed_at FROM receiving_signatures WHERE firm=? AND request_id=? ORDER BY signed_at DESC LIMIT 1", firm, requestId);
+    return signed ? reply(signed) : fail("No signed receiving document is available.", 404);
+  }
+  if (action === "ReadNotification") {
+    if (!write) return deny();
+    const result = await s("UPDATE notifications SET read_at=? WHERE firm=? AND recipient=? AND id=? AND read_at=0", t, firm, email, clean(body.notificationId, 80)).run();
+    return result.meta.changes ? ok() : fail("Notification changed or is unavailable.");
+  }
+  if (action === "AssignPutaway") {
+    if (!can("Store") || locked) return deny();
+    const packageId = clean(body.id, 40).toUpperCase(), requestId = clean(body.requestId, 80);
+    const code = clean(body.spot, 80);
+    let normalized = code;
+    const full = /^(WH[0-9]{3}-F[0-9]{2})-A-(R0[1-8])-L0([1-4])-B0([1-3])$/.exec(code);
+    if (full) normalized = full[1] + "/" + full[2] + "-B" + String((Number(full[3]) - 1) * 3 + Number(full[4])).padStart(2, "0");
+    const split = normalized.includes("/") ? normalized.split("/") : ["WH001-F01", normalized];
+    const branchRows = split[0] === "WH001-F01" ? [] : await all("SELECT detail FROM operations WHERE firm=? AND kind='Branch' AND status='Active'", firm);
+    const layoutRows = await all("SELECT detail FROM operations WHERE firm=? AND kind='Layout' AND status='Active'", firm);
+    const branchExists = split[0] === "WH001-F01" || branchRows.some(row => JSON.parse(row.detail).code === split[0]);
+    const blocked = layoutRows.some(row => { const detail = JSON.parse(row.detail); return detail.code === split[0] && detail.name === split[1] && ["Blocked", "Disabled"].includes(detail.info); });
+    if (split.length !== 2 || !/^R0[1-8]-B(0[1-9]|1[012])$/.test(split[1]) || !branchExists || blocked)
+      return fail("Choose an available bin in an authorized warehouse.");
+    const packageRow = await one("SELECT p.*,i.status item_status,r.status request_status,r.submitted_email FROM " + table + " p JOIN receiving_request_items i ON i.firm=? AND i.package_id=p.id AND i.request_id=? JOIN receiving_requests r ON r.firm=i.firm AND r.id=i.request_id WHERE " + (main ? "1=1" : "p.firm=?") + " AND p.id=?", ...(main ? [firm, requestId, packageId] : [firm, requestId, firm, packageId]));
+    if (!packageRow || !["Accepted", "Partially accepted"].includes(packageRow.item_status) || !["Verified", "Partially accepted", "Awaiting putaway", "In storage"].includes(packageRow.request_status) || !["Awaiting putaway", "In storage"].includes(packageRow.status)) return fail("Only signed, accepted packages can be assigned to storage.");
+    const currentAssignment = await one("SELECT * FROM package_assignments WHERE firm=? AND package_id=?", firm, packageId);
+    if (currentAssignment?.bin === normalized) return reply({ ok: true, status: "In storage", spot: normalized });
+    if ((currentAssignment && packageRow.status !== "In storage") || (!currentAssignment && packageRow.status !== "Awaiting putaway"))
+      return fail("Refresh the package before assigning a bin.");
+    const card = await one("SELECT weight_capacity,package_capacity,volume_capacity,status FROM bin_cards WHERE firm=? AND bin=?", firm, normalized);
+    if (card?.status && card.status !== "Available") return fail("This bin is blocked.");
+    const detail = JSON.parse(packageRow.detail), volume = Number(detail.volume || 0);
+    const weightCapacity = Number(card?.weight_capacity || 100), packageCapacity = Number(card?.package_capacity || 5), volumeCapacity = Number(card?.volume_capacity || 1);
+    const target = await one("SELECT * FROM bin_capacities WHERE firm=? AND bin=?", firm, normalized);
+    if (!target) await s("INSERT OR IGNORE INTO bin_capacities(firm,bin,package_capacity,weight_capacity,volume_capacity) VALUES(?,?,?,?,?)", firm, normalized, packageCapacity, weightCapacity, volumeCapacity).run();
+    const currentTarget = target || await one("SELECT * FROM bin_capacities WHERE firm=? AND bin=?", firm, normalized);
+    if (!currentTarget) return fail("The selected bin is unavailable.");
+    const old = currentAssignment ? await one("SELECT * FROM bin_capacities WHERE firm=? AND bin=?", firm, currentAssignment.bin) : null;
+    if (currentAssignment && !old) return fail("Current bin details are unavailable.");
+    const label = currentAssignment ? "Moved from " + currentAssignment.bin + " to " + normalized : "Put away in " + normalized;
+    const updatedHistory = JSON.stringify([...JSON.parse(packageRow.history), { t, actor: email, label }]);
+    const statements = [s("UPDATE bin_capacities SET packages=packages+1,weight=weight+?,volume=volume+?,revision=revision+1 WHERE firm=? AND bin=? AND revision=? AND status='Available' AND packages<package_capacity AND weight+?<=weight_capacity AND volume+?<=volume_capacity", packageRow.weight, volume, firm, normalized, currentTarget.revision, packageRow.weight, volume)];
+    if (currentAssignment) statements.push(s("UPDATE bin_capacities SET packages=packages-1,weight=weight-?,volume=volume-?,revision=revision+1 WHERE firm=? AND bin=? AND revision=? AND packages>0 AND weight>=? AND volume>=? AND changes()=1", currentAssignment.weight, currentAssignment.volume, firm, currentAssignment.bin, old.revision, currentAssignment.weight, currentAssignment.volume));
+    if (currentAssignment) statements.push(s("UPDATE package_assignments SET bin=?,weight=?,volume=?,assigned_by=?,assigned_at=?,revision=revision+1 WHERE firm=? AND package_id=? AND bin=? AND revision=? AND changes()=1", normalized, packageRow.weight, volume, email, t, firm, packageId, currentAssignment.bin, currentAssignment.revision));
+    else statements.push(s("INSERT INTO package_assignments(id,firm,package_id,request_id,bin,weight,volume,assigned_by,assigned_at) SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1", crypto.randomUUID(), firm, packageId, requestId, normalized, packageRow.weight, volume, email, t));
+    statements.push(s("UPDATE " + table + " SET status='In storage',history=? WHERE " + where + " AND id=? AND status=? AND history=? AND changes()=1", updatedHistory, ...args, packageId, packageRow.status, packageRow.history));
+    statements.push(s("INSERT INTO operations SELECT ?,?,?,?,?,?,? WHERE changes()=1", crypto.randomUUID(), firm, "Movement", email, t, JSON.stringify({ packageId, from: currentAssignment?.bin || null, to: normalized, requestId }), "Completed"));
+    statements.push(s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1", firm, email, label + " · " + packageId, t));
+    statements.push(s("INSERT INTO notifications(id,firm,recipient,kind,record_id,title,body,created,read_at) SELECT ?,?,?,?,?,?,?,?,0 WHERE changes()=1", crypto.randomUUID(), firm, packageRow.submitted_email, "Putaway", requestId, currentAssignment ? "Package location updated" : "Package placed into storage", packageId + " · " + normalized, t));
+    statements.push(s("UPDATE receiving_requests SET status='In storage',updated=?,revision=revision+1 WHERE firm=? AND id=? AND status IN ('Verified','Partially accepted','Awaiting putaway') AND NOT EXISTS(SELECT 1 FROM receiving_request_items i WHERE i.firm=receiving_requests.firm AND i.request_id=receiving_requests.id AND i.status IN ('Accepted','Partially accepted') AND NOT EXISTS(SELECT 1 FROM package_assignments pa WHERE pa.firm=i.firm AND pa.package_id=i.package_id)) AND changes()=1", t, firm, requestId));
+    const result = await db.batch(statements);
+    return result[0]?.meta?.changes ? reply({ ok: true, status: "In storage", spot: normalized }) : fail("Bin capacity is full or the package changed. Refresh and retry.");
+  }
   const canScan=can("Receive") || can("Store") || can("Dispatch");
   if(action==="ScanNote" || action==="ScanHistory") {
     const item=await one("SELECT detail,history FROM "+table+" WHERE "+where+" AND id=?",...args,id);
@@ -598,20 +814,29 @@ async function handleWithDb(req: Request, db: any) {
   if (action === "BinCard") {
     if (locked || !can("Store")) return deny();
     const { bin, label, storage, notes, revision } = body;
+    const weightCapacity = Number(body.weightCapacity ?? 100), packageCapacity = Number(body.packageCapacity ?? 5), volumeCapacity = Number(body.volumeCapacity ?? 1), status = body.status || "Available";
     if (typeof bin !== "string" ||
         !/^(?:WH[0-9]{3}-F[0-9]{2}\/)?R0[1-8]-B(0[1-9]|1[012])$/.test(bin) ||
-        (bin.includes("/") && !opts.some(o => o.kind === "Branch" && o.detail.code === bin.split("/")[0])) ||
+        (bin.includes("/") && bin.split("/")[0] !== "WH001-F01" && !opts.some(o => o.kind === "Branch" && o.detail.code === bin.split("/")[0])) ||
         typeof label !== "string" || label.length > 60 ||
         typeof storage !== "string" || !storage.trim() || storage.length > 40 ||
         typeof notes !== "string" || notes.length > 500 ||
+        !Number.isFinite(weightCapacity) || weightCapacity <= 0 || weightCapacity > 100000 ||
+        !Number.isSafeInteger(packageCapacity) || packageCapacity < 1 || packageCapacity > 1000 ||
+        !Number.isFinite(volumeCapacity) || volumeCapacity <= 0 || volumeCapacity > 1000 ||
+        !["Available", "Blocked"].includes(status) ||
         !Number.isSafeInteger(revision) || revision < 0)
       return fail("Check the bin and card fields.");
-    const fields = [label.trim(), storage.trim(), notes.trim()];
+    const capacity = await one("SELECT * FROM bin_capacities WHERE firm=? AND bin=?", firm, bin);
+    if (capacity && (capacity.packages > packageCapacity || capacity.weight > weightCapacity || capacity.volume > volumeCapacity || (status === "Blocked" && capacity.packages > 0)))
+      return fail("Move the stored packages before reducing or blocking this bin.");
+    const fields = [label.trim(), storage.trim(), notes.trim(), weightCapacity, packageCapacity, volumeCapacity, status];
     const writeCard = revision === 0
-      ? s("INSERT OR IGNORE INTO bin_cards VALUES(?,?,?,?,?,1)", firm, bin, ...fields)
-      : s("UPDATE bin_cards SET label=?,storage=?,notes=?,revision=revision+1 WHERE firm=? AND bin=? AND revision=?", ...fields, firm, bin, revision);
+      ? s("INSERT OR IGNORE INTO bin_cards(firm,bin,label,storage,notes,revision,weight_capacity,package_capacity,volume_capacity,status) VALUES(?,?,?,?,?,1,?,?,?,?)", firm, bin, ...fields)
+      : s("UPDATE bin_cards SET label=?,storage=?,notes=?,weight_capacity=?,package_capacity=?,volume_capacity=?,status=?,revision=revision+1 WHERE firm=? AND bin=? AND revision=?", ...fields, firm, bin, revision);
     const result = await db.batch([writeCard,
-      s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1", firm, email, "Bin card saved · " + bin, t)]);
+      s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1", firm, email, "Bin card saved · " + bin, t),
+      s("UPDATE bin_capacities SET package_capacity=?,weight_capacity=?,volume_capacity=?,status=?,revision=revision+1 WHERE firm=? AND bin=? AND changes()=1", packageCapacity, weightCapacity, volumeCapacity, status, firm, bin)]);
     return result[0].meta.changes ? ok() : fail("Someone changed this bin. Close and reopen the card to review their update.");
   }
   if (action === "Position") {
@@ -816,7 +1041,7 @@ async function handleWithDb(req: Request, db: any) {
         return deny();
       status = label = {
         Registered: "Picked up",
-        "Picked up": "Awaiting putaway",
+        "Picked up": "In transit",
         "Ready for dispatch": "Packed",
       }[status];
     }
@@ -854,11 +1079,11 @@ async function handleWithDb(req: Request, db: any) {
 
   if (!write) {
     let parcels = await all(
-      "SELECT * FROM " + table + " WHERE " + where + " ORDER BY created DESC",
-      ...args,
+      "SELECT p.*,COALESCE(pa.bin,p.spot) AS current_bin FROM " + table + " p LEFT JOIN package_assignments pa ON pa.firm=? AND pa.package_id=p.id WHERE " + (main ? "1=1" : "p.firm=?") + " ORDER BY p.created DESC",
+      firm, ...args,
     );
     parcels = parcels
-      .map((p) => ({ ...p, d: JSON.parse(p.detail) }))
+      .map((p) => ({ ...p, spot: p.current_bin || p.spot, d: JSON.parse(p.detail) }))
       .filter((p) => me !== "Driver" || p.d.driver === email);
     parcels=parcels.map(p=>{
       const d={...p.d};
@@ -872,9 +1097,24 @@ async function handleWithDb(req: Request, db: any) {
       "SELECT f.id,f.name,f.contact,f.kind,f.state,f.plan,f.until_ms,f.activation_until_ms,f.revision,f.profile,q.price,q.seats quotedSeats,q.cap quotedCap,q.firm quoteRequested,(SELECT count(*) FROM stock WHERE firm=f.id AND created>=?) monthly,1+(SELECT count(*) FROM staff WHERE firm=f.id) seats,CASE WHEN f.id='main' THEN (SELECT count(*) FROM parcels) ELSE (SELECT count(*) FROM stock WHERE firm=f.id) END volume FROM firms f LEFT JOIN quotes q ON q.firm=f.id ORDER BY f.created DESC",month,
         )
       : [];
+    const receivingRequests = can("Receive") || can("Verify") || can("Store")
+      ? await all(
+          "SELECT * FROM receiving_requests WHERE firm=? " + (can("Verify") ? "" : can("Store") ? "AND (submitted_email=? OR status IN ('Verified','Partially accepted','Awaiting putaway','In storage')) " : "AND submitted_email=? ") + "ORDER BY created DESC LIMIT 100",
+          ...(can("Verify") ? [firm] : [firm, email]),
+        )
+      : [];
+    const requestsWithItems = await Promise.all(receivingRequests.map(async requestRow => ({
+      ...requestRow,
+      detail: JSON.parse(requestRow.detail),
+      items: await Promise.all((await all("SELECT * FROM receiving_request_items WHERE firm=? AND request_id=? ORDER BY package_id", firm, requestRow.id)).map(async item => {
+        const assigned=await one("SELECT bin FROM package_assignments WHERE firm=? AND package_id=?",firm,item.package_id);
+        return {...item, expected: JSON.parse(item.expected_detail), actual: JSON.parse(item.actual_detail || "{}"), bin:assigned?.bin||""};
+      })),
+    })));
+    const notifications = await all("SELECT id,kind,record_id,title,body,created,read_at FROM notifications WHERE firm=? AND recipient=? ORDER BY created DESC LIMIT 100", firm, email);
     return reply({
       binCards: !hasPage(me,1) ? [] : await all(
-        "SELECT bin,label,storage,notes,revision FROM bin_cards WHERE firm=?", firm),
+        "SELECT bin,label,storage,notes,revision,weight_capacity,package_capacity,volume_capacity,status FROM bin_cards WHERE firm=?", firm),
       layouts: !hasPage(me,1) ? [] : (
         await all(
           "SELECT floor,revision,positions FROM rack_positions WHERE firm=?",
@@ -883,6 +1123,8 @@ async function handleWithDb(req: Request, db: any) {
       ).map((r) => ({ ...r, positions: JSON.parse(r.positions) })),
       tier,
       routing: admin ? !!(env as any).MAPBOX_PUBLIC_TOKEN : undefined,
+      receivingRequests: requestsWithItems,
+      notifications,
       logo:f.logo, canPaper, canScan:canScan || me==="Driver",
       directory: directory.map(row => ({...row,profile:JSON.parse(row.profile)})),
       kind: f.kind,
@@ -1035,7 +1277,7 @@ async function handleWithDb(req: Request, db: any) {
       s("DELETE FROM firms WHERE id=? AND owner=? AND name=? AND revision=? AND id!='main'",
         firm, f.owner, f.name, f.revision),
       s("INSERT INTO audit SELECT ?,?,?,? WHERE changes()=1", firm,email,"Workspace deleted · "+f.name,t),
-      ...["staff","stock","operations","quotes","rack_positions","bin_cards","documents","scan_notes"].map(table =>
+      ...["receiving_signatures","warehouse_inspection_items","warehouse_inspections","package_assignments","receiving_request_items","notifications","bin_capacities","receiving_requests","staff","stock","operations","quotes","rack_positions","bin_cards","documents","scan_notes"].map(table =>
         s("DELETE FROM "+table+" WHERE firm=? AND NOT EXISTS (SELECT 1 FROM firms WHERE id=?)", firm,firm))
     ]);
     if(result[0].meta.changes && f.logo) await (env as any).BUCKET.delete(logoKey);
@@ -1113,6 +1355,7 @@ async function handleWithDb(req: Request, db: any) {
   if (typeof id !== "string" || !/^[A-Z0-9_-]{1,40}$/.test(id))
     return fail("Enter a valid package ID");
   if (action === "Receive") {
+    if (spot) return fail("Registering a shipment cannot assign warehouse inventory. Submit a receiving request instead.");
     if (body.client && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.client))
       return fail("Check customer email.");
     if (
@@ -1138,17 +1381,13 @@ async function handleWithDb(req: Request, db: any) {
       product.trim(),
       +weight,
       spot,
-      spot ? "In storage" : body.register ? "Registered" : "Awaiting putaway",
+      "Registered",
       t,
       JSON.stringify([
         {
           t,
           actor: email,
-          label: spot
-            ? "Assigned to " + spot
-            : body.register
-              ? "Registered"
-              : "Received",
+          label: "Registered",
         },
       ]),
       JSON.stringify({
@@ -1164,10 +1403,11 @@ async function handleWithDb(req: Request, db: any) {
     if (!saved.meta.changes) return fail("Monthly shipment limit reached.");
   } else {
     const p = await one(
-      "SELECT * FROM " + table + " WHERE " + where + " AND id=?",
-      ...args,
+      "SELECT p.*,COALESCE(pa.bin,p.spot) AS current_bin FROM " + table + " p LEFT JOIN package_assignments pa ON pa.firm=? AND pa.package_id=p.id WHERE " + (main ? "1=1" : "p.firm=?") + " AND p.id=?",
+      firm, ...args,
       id,
     );
+    if (p) p.spot = p.current_bin || p.spot;
     if (
       !p ||
       (p.history !== history && publicHistory(p.history) !== history) ||
@@ -1179,6 +1419,36 @@ async function handleWithDb(req: Request, db: any) {
       (!p.spot && ["Pick", "Release"].includes(action))
     )
       return fail("Invalid movement");
+    if (action === "Store" && (!p.spot && p.status !== "In storage"))
+      return fail("Use the verified putaway workflow before storing a package.");
+    if (["Pick", "Release", "Dispatch"].includes(action)) {
+      const assignment = await one("SELECT * FROM package_assignments WHERE firm=? AND package_id=?", firm, id);
+      if (assignment) {
+        if (!db.transaction) return fail("Atomic inventory movement is unavailable. Contact your administrator.", 503);
+        const nextStatus = action === "Pick" ? "Ready for dispatch" : action === "Release" ? "Awaiting putaway" : "Dispatched";
+        const recipient = await one("SELECT r.submitted_email FROM receiving_requests r JOIN receiving_request_items i ON i.firm=r.firm AND i.request_id=r.id WHERE r.firm=? AND i.package_id=?", firm, id);
+        try {
+          return await db.transaction(async () => {
+            const capacity = await one("SELECT * FROM bin_capacities WHERE firm=? AND bin=?", firm, assignment.bin);
+            if (!capacity) throw new Error("Current bin capacity is unavailable.");
+            const freed = await s("UPDATE bin_capacities SET packages=packages-1,weight=weight-?,volume=volume-?,revision=revision+1 WHERE firm=? AND bin=? AND revision=? AND packages>0 AND weight>=? AND volume>=?", assignment.weight, assignment.volume, firm, assignment.bin, capacity.revision, assignment.weight, assignment.volume).run();
+            if (!freed.meta.changes) throw new Error("Current bin changed. Refresh and retry.");
+            const deleted = await s("DELETE FROM package_assignments WHERE firm=? AND package_id=? AND bin=? AND revision=?", firm, id, assignment.bin, assignment.revision).run();
+            if (!deleted.meta.changes) throw new Error("Package location changed. Refresh and retry.");
+            const label = { Pick: "Picked from ", Release: "Released from ", Dispatch: "Dispatched from " }[action] + assignment.bin;
+            const events = JSON.stringify([...JSON.parse(p.history), { t, actor: email, label }]);
+            const changed = await s("UPDATE " + table + " SET status=?,spot=NULL,history=? WHERE " + where + " AND id=? AND history=? AND status=?", nextStatus, events, ...args, id, p.history, p.status).run();
+            if (!changed.meta.changes) throw new Error("Package changed. Refresh and retry.");
+            await s("INSERT INTO operations VALUES(?,?,?,?,?,?,?)", crypto.randomUUID(), firm, "Movement", email, t, JSON.stringify({ packageId: id, from: assignment.bin, to: null, action }), "Completed").run();
+            await log(label + " · " + id).run();
+            if (recipient?.submitted_email) await notify(recipient.submitted_email, "Package movement", id, "Package " + nextStatus.toLowerCase(), id + " · " + nextStatus).run();
+            return ok();
+          });
+        } catch (e) {
+          return fail(String(e?.message || "Package changed. Refresh and retry."));
+        }
+      }
+    }
     const status =
       action === "Dispatch"
         ? "Dispatched"
