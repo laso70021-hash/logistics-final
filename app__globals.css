@@ -5,9 +5,7 @@ body {
   margin: 0;
   background: #f4f7fc;
   color: #101f39;
-  font:
-    14px Arial,
-    sans-serif;
+  font: 14px system-ui, "Segoe UI", sans-serif;
   --line: #e1e7ef;
   --blue: #1167ed;
   --nav: 220px;
@@ -109,10 +107,10 @@ aside {
   color: #bfcfe6;
 }
 h6 {
-  text-transform: uppercase;
-  color: #8499b7;
-  font-size: 10px;
-  letter-spacing: 1.3px;
+  color: #65717e;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
   margin: 26px 13px 10px;
 }
 aside button {
@@ -2308,23 +2306,23 @@ main .deliveryBoard{border:none;border-radius:0;height:calc(100dvh - 105px)}
 .portal .roleGrid button{white-space:normal;overflow-wrap:anywhere}
 
 /* Swahivo operations workspace · visual system shared by all role dashboards */
-body{--line:#e2e6ea;--blue:#356df3;--nav:clamp(224px,14.6vw,350px);--sw-orange:#f97328;--sw-teal:#15978d;background:#f8f9fb;color:#191f29;font:15px Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+body{--line:#e2e6ea;--blue:#356df3;--nav:clamp(224px,14.6vw,350px);--sw-orange:#b9470d;--sw-teal:#15978d;background:#f8f9fb;color:#191f29;font:15px system-ui,-apple-system,"Segoe UI",sans-serif}
 aside{background:#fff;color:#202833;border-right:1px solid #e7e9ed;padding:0 18px;scrollbar-color:#cbd1d7 transparent}
-.brand{height:112px;margin:0 -18px 18px;padding:0 26px;border-bottom:1px solid #eceef1;color:#15978d;font-size:27px;font-weight:750;letter-spacing:-.8px}
+.brand{height:112px;margin:0 -18px 18px;padding:0 26px;border-bottom:1px solid #eceef1;color:#15978d;font-size:27px;font-weight:600;letter-spacing:-.8px}
 .brand div{color:#15978d}
 .brand small{color:#75808c}
-aside h6{color:#8b929d;font-size:11px;font-weight:750;letter-spacing:.05em;margin:17px 12px 7px}
+aside h6{color:#65717e;font-size:11px;font-weight:600;letter-spacing:0;margin:17px 12px 7px}
 aside button,aside button.sub{color:#424b57;border-radius:11px;padding:13px 14px;margin:2px 0;font-size:14px;font-weight:500;gap:12px}
 aside button svg{width:20px;height:20px;stroke-width:1.8}
 aside button:hover{background:#f4f5f6;color:#1b222c}
-aside button.active{background:var(--sw-orange);color:#fff;font-weight:700}
-aside button.active:hover{background:#e9651f;color:#fff}
-aside .primary,.primary{background:var(--sw-orange);color:#fff;border:0;border-radius:10px;font-weight:650}
-aside .primary:hover,.primary:hover{background:#e9651f}
+aside button.active{background:var(--sw-orange);color:#fff;font-weight:600}
+aside button.active:hover{background:#963c0e;color:#fff}
+aside .primary,.primary{background:var(--sw-orange);color:#fff;border:0;border-radius:10px;font-weight:600}
+aside .primary:hover,.primary:hover{background:#963c0e}
 main{margin-left:var(--nav);min-width:0}
 main header{height:110px;min-height:110px;background:#f8f9fb;border:0;padding:14px clamp(18px,2.2vw,42px);gap:18px;display:flex}
 .headerTitle{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-width:220px;flex:1 1 280px;gap:0}
-.headerTitle h1{font-size:27px;line-height:1.15;font-weight:720;letter-spacing:-.8px;color:#191f29}
+.headerTitle h1{font-size:27px;line-height:1.15;font-weight:600;letter-spacing:-.8px;color:#191f29}
 .headerTitle small{font-size:13px;color:#727c89;margin-top:5px;white-space:nowrap}
 .headerTitle i{font-style:normal;margin:0 9px}
 main header .search{width:min(27vw,430px);min-width:195px;margin:0 auto 0 0;background:#f0f2f4;border:0;border-radius:11px;color:#7a8490}
@@ -2420,19 +2418,20 @@ body:has(.deliveryBoard){background:#f8f9fb}body:has(.deliveryBoard) aside{backg
 @media(max-width:560px){article{padding:4px 12px 18px}.stats,.stats.roleStats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}.stats button,.stats.roleStats button{min-height:132px;padding:14px 13px}.stats button strong{font-size:23px;margin-top:9px}.stats button>div{font-size:12px}.stats .kline{height:27px}.stats .kline svg{height:26px}.headerPeriod select{min-width:125px}.headAction{min-width:0;font-size:12px}.headAction svg{width:15px}.rolePanel{padding:15px}.rolePanelHead{align-items:flex-start}.rolePanelHead h3{font-size:15px}.rolePanelHead button{font-size:11px}.roleMapPanel .roadmap{height:300px}.roleRecentItem{gap:8px}.roleRecentItem em{font-size:10px;padding:5px 6px}.roleRowIcon{width:34px;height:34px}.roleStatusBody{gap:13px}.roleDonut{width:116px;height:116px}.roleDonut:before{inset:15px}.roleLegend{min-width:0;flex:1}.roleLegend>div{grid-template-columns:8px minmax(55px,1fr) auto;gap:5px;font-size:11px}.roleLegend b{font-size:11px}.headerTitle{padding-right:2px}.headerTitle h1{font-size:20px}.headerTitle small{font-size:11px}}
 /* Swahivo operations workspace */
 @media screen {
-body:has(.ui25){--nav:clamp(211px,14.7vw,250px);--blue:#df5b12;--line:#e6e8eb;background:#fcfcfd;color:#171b22;font:14px Inter,"Segoe UI",Arial,sans-serif}
+body:has(.ui25){--nav:clamp(211px,14.7vw,250px);--blue:var(--sw-orange);--line:#e6e8eb;background:#fcfcfd;color:#171b22;font:14px system-ui,-apple-system,"Segoe UI",sans-serif}
 body aside.nav25{background:#fff;border-right:1px solid var(--line);padding:0 14px 20px;color:#242a31;scrollbar-color:#dce0e4 transparent}
 body aside.nav25 .brand{margin:0;justify-content:flex-start;padding:0 13px;height:90px;border:0}
 aside.nav25 .brand .siteMark{width:min(160px,98%);object-fit:contain}
-body aside.nav25 button{color:#37404a;min-height:43px;padding:10px 12px;border-radius:10px;font:500 14px Inter,"Segoe UI",sans-serif;gap:12px;margin:2px 0;white-space:normal;flex-shrink:0}
+body aside.nav25 button{color:#37404a;min-height:43px;padding:10px 12px;border-radius:10px;font:500 14px system-ui,-apple-system,"Segoe UI",sans-serif;gap:12px;margin:2px 0;white-space:normal;flex-shrink:0}
 body aside.nav25 button:hover,body .ui25 button:not(.primary,.active):not(:disabled):hover{background-color:#fff4eb;color:#b74b0d}
-body aside.nav25 button.active,body .ui25 button.primary{background:#f4742a;border-color:#f4742a;color:white}
-body aside.nav25 h6{font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#767f8b;margin:19px 12px 10px}
+body aside.nav25 button.active,body .ui25 button.primary{background:var(--sw-orange);border-color:var(--sw-orange);color:white;font-weight:600}
+body:has(.ui25) :is(button,a,input,select,textarea):focus-visible,body:has(.customerPortal) :is(button,a,input,select,textarea):focus-visible{outline:3px solid var(--sw-orange);outline-offset:2px}
+body aside.nav25 h6{font-size:11px;font-weight:600;letter-spacing:0;text-transform:none;color:#65717e;margin:19px 12px 10px}
 .nav25 .fleetNav25{display:contents}
 .ui25 article{padding:0 clamp(18px,2.1vw,36px) 36px;max-width:1800px}
 .ui25 article.portal{padding-top:24px}
 .ui25 header,body:has(.deliveryBoard) .ui25 header{position:relative;background:transparent;border:0;height:auto;min-height:105px;padding:18px clamp(18px,2.1vw,36px);gap:15px;max-width:1800px;margin:auto}
-.ui25 h1{font-size:clamp(22px,1.75vw,30px);letter-spacing:-.9px;line-height:1.2;margin:0}
+.ui25 h1{font-size:clamp(22px,1.75vw,30px);font-weight:600;letter-spacing:-.9px;line-height:1.2;margin:0}
 .ui25 small,.ui25 .headingTitle25 small{color:#707985;font-size:12px}
 .headingTitle25{margin-right:auto;min-width:145px;overflow-wrap:anywhere}
 .headingTitle25 small{display:block;margin-top:7px}
@@ -2444,7 +2443,7 @@ body aside.nav25 h6{font-size:11px;letter-spacing:1.3px;text-transform:uppercase
 .ui25 header .profile svg{margin-left:auto}
 @media(min-width:1061px){body:has(.ui25 header) aside.nav25{bottom:75px}}
 .ui25 .primary,.ui25 .period25{border-radius:9px;padding:11px 15px;font-size:13px}
-.ui25 .link,.ui25 .blue{color:#ca500c}
+.ui25 .link,.ui25 .blue{color:var(--sw-orange)}
 .ui25 .summary25{margin:0 0 22px;container-type:inline-size}
 .ui25 :is(.cards25,.mid25,.low25){display:grid;gap:18px;margin:0 0 20px;grid-template-columns:repeat(4,minmax(0,1fr))}
 .ui25 .mid25{grid-template-columns:minmax(0,1.91fr) minmax(340px,1fr)}
@@ -2462,7 +2461,7 @@ body aside.nav25 h6{font-size:11px;letter-spacing:1.3px;text-transform:uppercase
 .cards25 small svg{width:15px;height:15px}
 .cards25 .spark25{width:100%;height:49px;flex:none;margin-top:auto}
 .ui25 .heading25{margin-bottom:15px;min-height:37px}
-.ui25 .heading25 h3{font-size:18px;letter-spacing:-.55px;margin:0;font-weight:650}
+.ui25 .heading25 h3{font-size:18px;letter-spacing:-.55px;margin:0;font-weight:600}
 .heading25 h3 i,.ringrow25 i{display:inline-block;border-radius:50%;width:9px;height:9px;background:#22ab64;margin-right:8px}
 .heading25 button,.heading25 select{font-size:13px;white-space:nowrap}
 .ui25 .event25{display:flex;width:100%;gap:13px;min-height:66px;padding:9px 0;border:none;border-bottom:1px solid #eef0f3;border-radius:0;text-align:left;color:#171b22;font-size:14px;justify-content:flex-start}
@@ -2631,8 +2630,8 @@ body:has(.customerPortal) {
   margin: 0;
   background: #f8f9fb;
   color: #191f29;
-  font: 15px Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --sw-orange: #f97328;
+  font: 15px system-ui, -apple-system, "Segoe UI", sans-serif;
+  --sw-orange: #b9470d;
   --sw-teal: #15978d;
 }
 .customerPortal {
@@ -2700,7 +2699,7 @@ body:has(.customerPortal) {
 .customerPortal .customerPortalSidebar .portalNavLink.isActive:hover {
   background: var(--sw-orange);
   color: #fff;
-  font-weight: 650;
+  font-weight: 600;
 }
 .portalNavLink > svg { width: 22px; height: 22px; }
 .portalNavLink > span { min-width: 0; flex: 1; }
@@ -2717,10 +2716,11 @@ body:has(.customerPortal) {
 .portalNavLink.isActive > small { background: #ffffff3d; color: white; }
 .portalNavLabel {
   margin: 30px 0 12px 18px;
-  color: #939aa4;
+  color: #65717e;
   font-size: 12px;
-  font-weight: 700;
-  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
 }
 .portalSidebarSpacer { flex: 1; min-height: 28px; }
 .customerPortal .customerPortalSidebar .portalSidebarAction { min-height: 52px; }
@@ -2921,7 +2921,7 @@ body:has(.customerPortal) {
 .customerPortal .portalCard { min-width: 0; border: 1px solid #e2e5e9; border-radius: 23px; background: #fff; box-shadow: none; }
 .portalMapCard { display: flex; min-height: clamp(500px, 38.5vh, 640px); flex-direction: column; padding: 27px 32px 31px; }
 .portalCardHeader { display: flex; min-height: 48px; align-items: center; justify-content: space-between; gap: 16px; }
-.portalCardHeader h2,.portalPageHeading h2 { margin: 0; color: #1a2029; font-size: 22px; font-weight: 700; letter-spacing: -.35px; line-height: 1.25; }
+.portalCardHeader h2,.portalPageHeading h2 { margin: 0; color: #1a2029; font-size: 22px; font-weight: 600; letter-spacing: -.35px; line-height: 1.25; }
 .portalCardHeader p,.portalPageHeading p { margin: 5px 0 0; color: #77818d; font-size: 14px; }
 .portalCardHeading { display: flex; min-width: 0; align-items: center; gap: 16px; }
 .portalLiveDot { display: block; flex: none; width: 13px; height: 13px; margin: 0; border-radius: 50%; background: #109c61; }
@@ -2978,10 +2978,10 @@ body:has(.customerPortal) {
 .portalMapEmpty > svg,.portalEmptyState > svg { width: 31px; height: 31px; color: var(--sw-teal); }
 .portalMapEmpty b,.portalEmptyState b { color: #29323c; font-size: 16px; }
 .portalMapEmpty span,.portalEmptyState span { max-width: 360px; color: #77818d; font-size: 14px; line-height: 1.5; }
-.customerPortal .portalMapEmpty button { display: inline-flex; align-items: center; gap: 8px; margin-top: 5px; border: 0; background: transparent; color: var(--sw-orange); font-weight: 650; }
+.customerPortal .portalMapEmpty button { display: inline-flex; align-items: center; gap: 8px; margin-top: 5px; border: 0; background: transparent; color: var(--sw-orange); font-weight: 600; }
 .portalMapEmpty button svg { width: 16px; height: 16px; }
 .portalRecentCard { display: flex; min-height: clamp(500px, 38.5vh, 640px); flex-direction: column; padding: 29px 31px 18px; }
-.customerPortal .portalTextButton { display: inline-flex; min-height: 40px; align-items: center; justify-content: center; gap: 6px; padding: 6px 4px; border: 0; background: transparent; color: var(--sw-orange); font-size: 15px; font-weight: 650; white-space: nowrap; }
+.customerPortal .portalTextButton { display: inline-flex; min-height: 40px; align-items: center; justify-content: center; gap: 6px; padding: 6px 4px; border: 0; background: transparent; color: var(--sw-orange); font-size: 15px; font-weight: 600; white-space: nowrap; }
 .customerPortal .portalTextButton:hover { background: #fff6f0; }
 .portalRecentList { display: flex; min-height: 0; flex: 1; flex-direction: column; margin-top: 14px; }
 .customerPortal .portalRecentShipment {
@@ -3033,7 +3033,7 @@ body:has(.customerPortal) {
 .portalLegend b { color: #202832; font-size: 13px; }
 .portalLineWrap { position: relative; margin-top: 28px; }
 .portalLineChart { display: block; width: 100%; height: auto; overflow: visible; }
-.portalLineChart text { fill: #73808c; font: 12px Inter, ui-sans-serif, system-ui, sans-serif; }
+.portalLineChart text { fill: #73808c; font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; }
 .portalLineChart .portalXAxisLabel { font-size: 11px; }
 .portalChartEmpty { margin: -1px 0 0; color: #7a8490; font-size: 12px; text-align: center; }
 .portalDestinationList { display: flex; flex-direction: column; gap: 20px; margin-top: 36px; }
@@ -3635,11 +3635,11 @@ body:has(.customerPortal) {
 
 /* Super Admin dashboard canvas */
 main.ui25[data-page="12"] {
-  --admin-accent: #635bff;
+  --admin-accent: var(--sw-orange);
   --admin-ink: #0c2845;
-  --admin-soft: #a5a7ff;
+  --admin-soft: #e8a679;
 }
-body:has(main.ui25[data-page="12"]) { --admin-accent: #635bff; }
+body:has(main.ui25[data-page="12"]) { --admin-accent: var(--sw-orange); }
 body:has(main.ui25[data-page="12"]) aside.nav25 button.active {
   background: var(--admin-accent);
   border-color: var(--admin-accent);
@@ -3658,8 +3658,8 @@ main.ui25[data-page="12"] button.primary {
 }
 main.ui25[data-page="12"] .primary:hover,
 main.ui25[data-page="12"] button.primary:hover {
-  background: #5148e5;
-  border-color: #5148e5;
+  background: #963c0e;
+  border-color: #963c0e;
 }
 main.ui25[data-page="12"] .heading25 .link,
 main.ui25[data-page="12"] .heading25 button.link {
@@ -3867,7 +3867,7 @@ main.ui25[data-page="12"] .hist25 span {
 /* Receiving workflow */
 .receivingCenter { display:flex; flex-direction:column; gap:14px; min-width:0; }
 .receivingIntro { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 20px; background:#fff; border:1px solid #e4eaf1; border-radius:12px; }
-.receivingIntro .eyebrow { color:#635bff; font-size:10px; font-weight:750; letter-spacing:.12em; }
+.receivingIntro .eyebrow { color:var(--sw-orange); font-size:10px; font-weight:600; letter-spacing:.08em; }
 .receivingIntro h2 { margin:4px 0; color:#102a43; font-size:22px; }
 .receivingIntro p { margin:0; color:#64748b; font-size:12px; }
 .receivingIntro > button { min-height:40px; display:flex; align-items:center; gap:8px; white-space:nowrap; }
@@ -3901,14 +3901,14 @@ main.ui25[data-page="12"] .hist25 span {
 .requestActions > span { color:#13834d; font-size:10px; }
 .requestWait { margin-top:10px; color:#64748b; font-size:11px; }
 .receiveEmpty { display:flex; min-height:190px; flex-direction:column; align-items:center; justify-content:center; gap:8px; color:#64748b; font-size:11px; }
-.receiveEmpty svg { width:25px; height:25px; color:#635bff; }
+.receiveEmpty svg { width:25px; height:25px; color:var(--sw-orange); }
 .receiveEmpty b { color:#102a43; font-size:13px; }
 .receiveWizard { display:flex; flex-direction:column; gap:14px; }
 .receiveSteps { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; padding-bottom:11px; border-bottom:1px solid #e6ebf1; }
 .receiveSteps button { display:flex; align-items:center; gap:7px; padding:5px 0; color:#64748b; background:none; border:0; font-size:11px; }
-.receiveSteps button[aria-current="step"] { color:#5147e8; font-weight:700; }
+.receiveSteps button[aria-current="step"] { color:var(--sw-orange); font-weight:600; }
 .receiveSteps button span { display:grid; width:22px; height:22px; place-items:center; color:#64748b; border:1px solid #d7deea; border-radius:50%; font-size:10px; }
-.receiveSteps button[aria-current="step"] span { color:#fff; background:#635bff; border-color:#635bff; }
+.receiveSteps button[aria-current="step"] span { color:#fff; background:var(--sw-orange); border-color:var(--sw-orange); }
 .receiveFields { display:flex; flex-direction:column; gap:10px; }
 .receiveFields h3 { margin:0 0 2px; color:#102a43; font-size:15px; }
 .receiveFields > label,.receiveWizard > label { display:flex; flex-direction:column; gap:5px; color:#334155; font-size:11px; font-weight:600; }

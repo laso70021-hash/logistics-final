@@ -18,6 +18,7 @@ const files={
   "public__darkLogo.png": "public/darkLogo.png",
   "public__lightLogo.png": "public/lightLogo.png",
   "public__harbor.webp": "public/harbor.webp",
+  "public__sunset-truck.webp": "public/sunset-truck.webp",
   "tests__print.cjs": "tests/print.cjs",
   "drizzle__0006_documents.sql": "drizzle/0006_documents.sql",
   "tests__access.mjs": "tests/access.mjs",

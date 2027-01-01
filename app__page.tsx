@@ -428,7 +428,7 @@ function AccessForm({initial="login",selected=""}){
   const [mode,setMode]=state(initial),[email,setEmail]=state("");
   const [resetToken,setResetToken]=state("");
   const [message,notify]=state(""),[problem,warn]=state(""),[busy,wait]=state(false);
-  const titles={login:"Welcome back",register:"Create your account",forgot:"Set or reset password",activate:"Activate account",reset:"Choose a new password"};
+  const titles={login:"Sign in",register:"Create your account",forgot:"Set or reset password",activate:"Activate account",reset:"Choose a new password"};
   const chooseMode=next=>{setMode(next);notify("");warn("")};
   useEffect(()=>{
     const token=new URLSearchParams(window.location.search).get("token")||"";
@@ -491,7 +491,7 @@ function AccessForm({initial="login",selected=""}){
     <section className="accessPanel">
       <div className="accessBrand"><a href="/"><Brand/></a></div>
       <h1>{titles[mode]}</h1>
-      {mode==="login"&&<p>Sign in to your warehouse dashboard.</p>}
+      {mode==="login"&&<p>Use the email linked to your account.</p>}
       {mode==="forgot"&&<p>Enter your account email and we’ll send a secure link so you can choose a new password.</p>}
       {registration&&<p>Create a customer account to see shipments linked to your email. From your dashboard, you can apply for a Company or Agent workspace. Staff can join with a company invitation.</p>}
       {message&&<p className="accessInfo" role="status">{message}</p>}
@@ -5321,30 +5321,24 @@ const landingFaq=[
   ["What is included in the Free plan?","The Free plan is for Agents. It includes one user and up to three shipments each month. Customer accounts are free as well."]
 ];
 function TaglineReveal(){
-  const text="Your warehouse and delivery team, working from the same record.";
   return <section className="landingTagline" aria-labelledby="landingTaglineTitle">
     <p className="landingEyebrow">A clearer handoff</p>
-    <h2 id="landingTaglineTitle"><span aria-hidden="true">{text.split(" ").map((word,index)=><span className="landingWord" data-word={word} style={{transitionDelay:`${index*42}ms`}} key={index}>{word}</span>)}</span><span className="siteSrOnly">{text}</span></h2>
+    <h2 id="landingTaglineTitle">Your warehouse and delivery team, working from the same record.</h2>
   </section>
 }
 function HomeLanding(){
   useEffect(()=>{
     const sections=Array.from(document.querySelectorAll<HTMLElement>(".landingReveal"));
-    const words=Array.from(document.querySelectorAll<HTMLElement>(".landingWord"));
-    if(!sections.length&&!words.length)return;
-    const reveal=()=>[...sections,...words].forEach(element=>element.classList.add("isVisible"));
+    if(!sections.length)return;
+    const reveal=()=>sections.forEach(element=>element.classList.add("isVisible"));
     if(!("IntersectionObserver" in window)||window.matchMedia("(prefers-reduced-motion: reduce)").matches){reveal();return}
     const site=document.querySelector(".webSite");
     site?.classList.add("revealReady");
     const sectionObserver=new IntersectionObserver(entries=>{
       for(const entry of entries)if(entry.isIntersecting){entry.target.classList.add("isVisible");sectionObserver.unobserve(entry.target)}
     },{threshold:.14,rootMargin:"0px 0px -8% 0px"});
-    const wordObserver=new IntersectionObserver(entries=>{
-      for(const entry of entries)if(entry.isIntersecting){entry.target.classList.add("isVisible");wordObserver.unobserve(entry.target)}
-    },{threshold:.55,rootMargin:"0px 0px -12% 0px"});
     sections.forEach(section=>sectionObserver.observe(section));
-    words.forEach(word=>wordObserver.observe(word));
-    return ()=>{sectionObserver.disconnect();wordObserver.disconnect();site?.classList.remove("revealReady")};
+    return ()=>{sectionObserver.disconnect();site?.classList.remove("revealReady")};
   },[]);
   return <div className="landingHome">
     <section className="landingProof" aria-label="Swahivo workflow">
@@ -5377,9 +5371,9 @@ function SitePrices(){
   return <>
     <div className="webTiers">{Object.keys(plans).map((name,i)=><button key={name} aria-pressed={tier===i} onClick={()=>set(i)}>{name}</button>)}</div>
     <div className="webPrices">{Object.entries(plans).map(([name,plan],i)=><div key={name} className={tier===i?"picked":""}>
-      <h3>{name}</h3><strong>{name==="Enterprise"?"Custom quote":plan.price?"TZS "+(plan.price*12).toLocaleString("en-US")+" / year":"Free"}</strong>
-      <p>{name==="Enterprise"?"Annual custom service terms":plan.seats+(plan.seats===1?" user":" users")+" · one year"}<br/>{plan.cap?plan.cap.toLocaleString("en-US")+" shipments / month":"Custom shipment volume"}</p>
-      <a className="webBtn" href="/signup">{name==="Free"?"Start free":"Start as customer"}</a>
+      <h3>{name}</h3><strong>{name==="Enterprise"?"Custom quote":plan.price?"TZS "+(plan.price*12).toLocaleString("en-US")+" / year":"No charge"}</strong>
+      <p>{name==="Enterprise"?"Annual custom service terms":plan.seats?plan.seats+(plan.seats===1?" user":" users")+" · one year":"Custom team size · one year"}<br/>{plan.cap?plan.cap.toLocaleString("en-US")+" shipments / month":"Custom shipment volume"}</p>
+      <a className="webBtn" href="/signup">Create your account</a>
       {i>0&&<b>Everything in {Object.keys(plans)[i-1]}, plus</b>}
       {plan.features.map(f=><div key={f}><Check/>{f}</div>)}
     </div>)}</div>
@@ -5424,10 +5418,7 @@ export function Website({page="home"}){
           <div className="webActions"><a className="webBtn" href="/signup">Create your account</a></div>
           <p className="webHeroNote">Customer accounts are free. Agents can request the Free plan.</p>
         </div>
-        <figure className="landingHeroVisual"><img src="/harbor.webp" alt="A freight truck travelling beside port cranes and a cargo ship."/><figcaption className="landingJourney" aria-label="Illustration of a package workflow">
-          <div className="landingJourneyHead"><span>Package journey</span><b>One shared record</b></div>
-          {["Receiving","Storage","Dispatch","Delivery proof"].map((step,index)=><div className="landingJourneyStep" key={step}><span>0{index+1}</span><strong>{step}</strong><i aria-hidden="true"/></div>)}
-        </figcaption></figure>
+        <figure className="landingHeroVisual" aria-hidden="true"><img src="/sunset-truck.webp" width="1800" height="600" alt="" fetchPriority="high"/></figure>
       </section>:<div className="webTitle"><small>{product?"Platform":page==="pricing"?"Annual provider plans":"Help center"}</small><h1>{copy(site,product?"features":page==="pricing"?"pricing":"support")}</h1></div>}
     </header>
     <main className="webBody" id="site-main" tabIndex={-1}>
